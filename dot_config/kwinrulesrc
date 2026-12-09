@@ -3,10 +3,16 @@ Order=sysmon-tclock,sysmon-btop
 
 [sysmon-btop]
 Description=Sysmon btop on Hyte Y70
+acceptfocus=false
+acceptfocusrule=2
+below=true
+belowrule=2
 decorationpolicy=none
 decorationpolicyrule=2
 desktops=
 desktopsrule=2
+fsplevel=4
+fsplevelrule=2
 ignoregeometry=true
 ignoregeometryrule=2
 position=5560,380
@@ -24,10 +30,16 @@ wmclassmatch=1
 
 [sysmon-tclock]
 Description=Sysmon tclock on Hyte Y70
+acceptfocus=false
+acceptfocusrule=2
+below=true
+belowrule=2
 decorationpolicy=none
 decorationpolicyrule=2
 desktops=
 desktopsrule=2
+fsplevel=4
+fsplevelrule=2
 ignoregeometry=true
 ignoregeometryrule=2
 position=5560,0

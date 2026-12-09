@@ -105,7 +105,7 @@ TCLOCK_H=380
 BTOP_Y=$((DP_Y + TCLOCK_H))
 BTOP_H=$((DP_H - TCLOCK_H))
 
-# Ensure KWin window rules are up-to-date in ~/.config/kwinrulesrc
+# Ensure KWin window rules are up-to-date in ~/.config/kwinrulesrc (only reconfigure if changed)
 update_kwin_rules() {
     local dp_x="$1"
     local dp_y="$2"
@@ -113,6 +113,20 @@ update_kwin_rules() {
     local tclock_h="$4"
     local btop_y="$5"
     local btop_h="$6"
+
+    local changed=false
+
+    set_rule_key() {
+        local group="$1"
+        local key="$2"
+        local val="$3"
+        local cur
+        cur=$(kreadconfig6 --file kwinrulesrc --group "$group" --key "$key" 2>/dev/null || echo "__UNSET__")
+        if [[ "$cur" != "$val" ]]; then
+            kwriteconfig6 --file kwinrulesrc --group "$group" --key "$key" "$val"
+            changed=true
+        fi
+    }
 
     local current_order
     current_order=$(kreadconfig6 --file kwinrulesrc --group "General" --key "Order" 2>/dev/null || echo "")
@@ -128,52 +142,49 @@ update_kwin_rules() {
     done
     if [[ "$new_order" != "$current_order" ]]; then
         kwriteconfig6 --file kwinrulesrc --group "General" --key "Order" "$new_order"
-        kwriteconfig6 --file kwinrulesrc --group "General" --key "rules" "$new_order"
+        changed=true
     fi
 
-    # Update sysmon-tclock rule
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "Description" "Sysmon tclock on Hyte Y70"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "wmclass" "sysmon-tclock"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "wmclassmatch" "1"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "position" "${dp_x},${dp_y}"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "positionrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "size" "${dp_w},${tclock_h}"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "sizerule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "noborder" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "noborderrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "desktops" ""
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "desktopsrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "skiptaskbar" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "skiptaskbarrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "skippager" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "skippagerrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "skipswitcher" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "skipswitcherrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "ignoregeometry" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-tclock" --key "ignoregeometryrule" "2"
+    apply_common_rules() {
+        local group="$1"
+        local desc="$2"
+        local pos="$3"
+        local size="$4"
 
-    # Update sysmon-btop rule
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "Description" "Sysmon btop on Hyte Y70"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "wmclass" "sysmon-btop"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "wmclassmatch" "1"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "position" "${dp_x},${btop_y}"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "positionrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "size" "${dp_w},${btop_h}"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "sizerule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "noborder" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "noborderrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "desktops" ""
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "desktopsrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "skiptaskbar" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "skiptaskbarrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "skippager" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "skippagerrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "skipswitcher" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "skipswitcherrule" "2"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "ignoregeometry" "true"
-    kwriteconfig6 --file kwinrulesrc --group "sysmon-btop" --key "ignoregeometryrule" "2"
+        set_rule_key "$group" "Description" "$desc"
+        set_rule_key "$group" "wmclass" "$group"
+        set_rule_key "$group" "wmclassmatch" "1"
+        set_rule_key "$group" "position" "$pos"
+        set_rule_key "$group" "positionrule" "2"
+        set_rule_key "$group" "size" "$size"
+        set_rule_key "$group" "sizerule" "2"
+        set_rule_key "$group" "decorationpolicy" "none"
+        set_rule_key "$group" "decorationpolicyrule" "2"
+        set_rule_key "$group" "desktops" ""
+        set_rule_key "$group" "desktopsrule" "2"
+        set_rule_key "$group" "skiptaskbar" "true"
+        set_rule_key "$group" "skiptaskbarrule" "2"
+        set_rule_key "$group" "skippager" "true"
+        set_rule_key "$group" "skippagerrule" "2"
+        set_rule_key "$group" "skipswitcher" "true"
+        set_rule_key "$group" "skipswitcherrule" "2"
+        set_rule_key "$group" "ignoregeometry" "true"
+        set_rule_key "$group" "ignoregeometryrule" "2"
+        # Never steal focus or switch KWin's active output to DP-1 on boot
+        set_rule_key "$group" "acceptfocus" "false"
+        set_rule_key "$group" "acceptfocusrule" "2"
+        set_rule_key "$group" "fsplevel" "4"
+        set_rule_key "$group" "fsplevelrule" "2"
+        set_rule_key "$group" "below" "true"
+        set_rule_key "$group" "belowrule" "2"
+    }
 
-    qdbus6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
+    apply_common_rules "sysmon-tclock" "Sysmon tclock on Hyte Y70" "${dp_x},${dp_y}" "${dp_w},${tclock_h}"
+    apply_common_rules "sysmon-btop" "Sysmon btop on Hyte Y70" "${dp_x},${btop_y}" "${dp_w},${btop_h}"
+
+    if [[ "$changed" == true ]]; then
+        qdbus6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
+    fi
 }
 
 update_kwin_rules "$DP_X" "$DP_Y" "$DP_W" "$TCLOCK_H" "$BTOP_Y" "$BTOP_H"

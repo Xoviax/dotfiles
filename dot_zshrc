@@ -11,3 +11,13 @@ source /usr/share/cachyos-zsh-config/cachyos-config.zsh
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
 alias chezmoi-add-all="chezmoi add ~/.config/{hypr,kitty,waybar,rofi,swaync} && chezmoi managed"
+
+alias hyprctl-exit="hyprctl dispatch exit"
+
+alias zshconfig="nvim .zshrc"
+
+alias vencord-repair='sh -c "$(curl -sS https://vencord.dev/install.sh)"'
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/xoviax/.local/bin:$PATH"
