@@ -66,6 +66,19 @@ Item {
     readonly property color cShadow: (paletteLoader.item && paletteLoader.item.m3shadow) ? paletteLoader.item.m3shadow : "#000000"
     readonly property string schemeMode: (paletteLoader.item && paletteLoader.item.m3mode) ? paletteLoader.item.m3mode : "dark"
 
+    // Vibrant dynamic solid fill for secondary monitors: derived from the wallpaper's Material 3
+    // primaryContainer hue with a saturation boost so each wallpaper yields a distinct, rich color
+    // without being blinding in dark mode.
+    readonly property color cSecondaryBg: {
+        var base = root.cPrimaryContainer;
+        if (base.hslHue < 0) return base;
+        var sat = Math.min(0.75, base.hslSaturation * 1.45);
+        var light = root.schemeMode === "light"
+            ? Math.min(0.84, Math.max(0.70, base.hslLightness))
+            : Math.min(0.40, Math.max(0.28, base.hslLightness));
+        return Qt.hsla(base.hslHue, sat, light, 1.0);
+    }
+
     property bool unlocked: false
     property bool showPassword: false
     property bool loginFailed: false
@@ -336,10 +349,11 @@ Item {
     // ==========================
     // 1. BACKGROUND + BLUR LAYER
     // ==========================
-    // Main display gets the dynamic wallpaper; secondary displays get a sleek solid Material 3 surface color
+    // Main display gets the dynamic wallpaper (backed by cSurface during load);
+    // secondary displays get a rich, colorful solid fill derived from the wallpaper's primary hue
     Rectangle {
         anchors.fill: parent
-        color: root.cSurface
+        color: root.isPrimaryMonitor ? root.cSurface : root.cSecondaryBg
     }
 
     Item {

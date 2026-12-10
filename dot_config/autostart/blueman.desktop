@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Blueman Applet
+Comment=Disable blueman-applet autostart (Caelestia Shell and KDE Plasma handle Bluetooth natively)
+Exec=blueman-applet
+Hidden=true

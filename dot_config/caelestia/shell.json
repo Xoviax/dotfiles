@@ -6,7 +6,18 @@
             "DP-1"
         ]
     },
-    "sidebar": {
+    "general": {
+        "apps": {
+            "explorer": [
+                "nautilus",
+                "--new-window"
+            ],
+            "terminal": [
+                "kitty"
+            ]
+        }
+    },
+    "launcher": {
         "showOnHover": false
     },
     "lock": {
@@ -18,6 +29,31 @@
             "logout": [
                 "uwsm",
                 "stop"
+            ]
+        }
+    },
+    "sidebar": {
+        "showOnHover": false
+    },
+    "utilities": {
+        "vpn": {
+            "enabled": false,
+            "selectedProvider": "vpn-pia",
+            "provider": [
+                {
+                    "id": "vpn-pia",
+                    "name": "pia",
+                    "displayName": "Private Internet Access · CA Toronto",
+                    "interface": "tun0",
+                    "connectCmd": [
+                        "/home/xoviax/.config/caelestia/scripts/pia-vpn.sh",
+                        "connect"
+                    ],
+                    "disconnectCmd": [
+                        "/home/xoviax/.config/caelestia/scripts/pia-vpn.sh",
+                        "disconnect"
+                    ]
+                }
             ]
         }
     }

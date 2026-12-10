@@ -111,6 +111,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/caelestia/scripts/switch-gtk4-theme.sh caelestia")
     -- Launch compact top-center workspace notches on LG (DP-2) and BenQ (HDMI-A-1)
     hl.exec_cmd("qs -n -d -p ~/.config/caelestia/widgets/mini-workspaces")
+    -- Keep Caelestia's PIA VPN server region & protocol live-synced (event-driven, zero polling)
+    hl.exec_cmd("~/.config/caelestia/scripts/pia-vpn.sh watch")
     -- Ensure swaync doesn't steal org.freedesktop.Notifications via D-Bus race on boot
     hl.exec_cmd("sleep 3 && pkill -x swaync")
     -- Wait briefly for Caelestia Shell & monitors to initialize, then tile tclock + btop on Workspace 10
