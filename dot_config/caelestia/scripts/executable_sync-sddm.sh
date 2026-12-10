@@ -90,7 +90,10 @@ else
     rm -f "$DEST/avatar"
 fi
 
-# 4. Ensure Hyprland GTK4 (Nautilus) symlink stays active during Caelestia sessions
+# 4. Sync dynamic Material 3 Nautilus folder icons & ensure Hyprland GTK4 symlink is active
+if [[ -x "$HOME/.config/caelestia/scripts/sync-nautilus-icons.py" ]]; then
+    "$HOME/.config/caelestia/scripts/sync-nautilus-icons.py" || true
+fi
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && -x "$HOME/.config/caelestia/scripts/switch-gtk4-theme.sh" ]]; then
     "$HOME/.config/caelestia/scripts/switch-gtk4-theme.sh" caelestia || true
 fi

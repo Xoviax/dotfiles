@@ -190,6 +190,7 @@ os-prober
 otf-font-awesome
 otf-outfit
 pacman-contrib
+papirus-icon-theme
 paru
 pavucontrol
 perl

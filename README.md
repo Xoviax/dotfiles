@@ -83,9 +83,11 @@ Install the `-git` packages first so Hyprland 0.57 support is satisfied (if `par
 paru -S --needed quickshell-git caelestia-cli-git caelestia-shell-git
 caelestia install --aur-helper paru --disable-components qt,gtk,btop,foot,thunar,firefox --enable-components uwsm
 ```
-Then enable dynamic wallpaper theming & Nautilus GTK4 theming:
+Then enable dynamic wallpaper theming & Nautilus GTK4 + Papirus dynamic folder icons:
 ```bash
+sudo pacman -S --needed papirus-icon-theme
 caelestia scheme set -n dynamic
+~/.config/caelestia/scripts/sync-nautilus-icons.py
 ~/.config/caelestia/scripts/switch-gtk4-theme.sh caelestia
 ```
 
