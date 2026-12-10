@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=Caelestia Locklike
+Description=Material 3 dynamic SDDM theme matching Caelestia Shell with 2-step unlock and live wallpaper/color sync
+Author=Xoviax
+Copyright=(c) 2026
+License=GPL-3.0-or-later
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=translations
+Theme-Id=caelestia-locklike
+Theme-API=2.0
+QtVersion=6

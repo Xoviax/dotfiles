@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch Caelestia profile picture and wallpaper changes for SDDM sync
+
+[Path]
+PathChanged=%h/.face
+PathChanged=%h/.local/state/caelestia/wallpaper/path.txt
+PathChanged=%h/.local/state/caelestia/scheme.json
+
+[Install]
+WantedBy=default.target

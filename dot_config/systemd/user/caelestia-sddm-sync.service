@@ -1,0 +1,6 @@
+[Unit]
+Description=Sync Caelestia wallpaper, colors, and profile picture to SDDM
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/caelestia/scripts/sync-sddm.sh

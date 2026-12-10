@@ -1,0 +1,17 @@
+{
+    "theme": {
+        "enableTerm": true,
+        "enableHypr": true,
+        "enableBtop": true,
+        "enableFuzzel": true,
+        "enableGtk": false,
+        "enableQt": false,
+        "enableDiscord": true,
+        "enableChromium": false,
+        "enableSpicetify": false,
+        "enableZed": false,
+        "enableWarp": false,
+        "enableCava": true,
+        "postHook": "/home/xoviax/.config/caelestia/scripts/sync-sddm.sh"
+    }
+}

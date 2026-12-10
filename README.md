@@ -2,194 +2,114 @@
 
 # ❄️ Xoviax's Dotfiles
 
-*A modern, performance-oriented **Hyprland** desktop setup running on **CachyOS**, configured with **native Lua** and styled in **Catppuccin Mocha**.*
+*A custom **Caelestia Shell** + **Hyprland 0.57 (Native Lua)** desktop on **CachyOS**, combining **Omarchy keybinds**, live **Material 3 wallpaper theming**, a **4-monitor + HYTE Y70 Touch** layout, a custom **Wayland Caelestia SDDM** login screen, and an isolated **Catppuccin Mocha KDE Plasma** backup session.*
 
 [![OS](https://img.shields.io/badge/OS-CachyOS%20%2F%20Arch%20Linux-blue?style=for-the-badge&logo=arch-linux)](https://cachyos.org)
-[![WM](https://img.shields.io/badge/WM-Hyprland%20v0.56+-00b4d8?style=for-the-badge&logo=wayland)](https://hyprland.org)
-[![Config](https://img.shields.io/badge/Config-Native%20Lua%205.5-000080?style=for-the-badge&logo=lua)](https://wiki.hypr.land)
-[![Theme](https://img.shields.io/badge/Theme-Catppuccin%20Mocha-cba6f7?style=for-the-badge&logo=catppuccin)](https://github.com/catppuccin/catppuccin)
-[![Manager](https://img.shields.io/badge/Managed%20with-chezmoi-brightgreen?style=for-the-badge&logo=homebrew)](https://www.chezmoi.io)
+[![WM](https://img.shields.io/badge/WM-Hyprland%200.57%20Lua-00b4d8?style=for-the-badge&logo=wayland)](https://hyprland.org)
+[![Shell](https://img.shields.io/badge/Shell-Caelestia%20%2B%20Quickshell-cba6f7?style=for-the-badge)](https://github.com/caelestia-dots/shell)
+[![Manager](https://img.shields.io/badge/Managed%20with-chezmoi-brightgreen?style=for-the-badge)](https://www.chezmoi.io)
+
+> **Looking for the previous Waybar + Catppuccin Mocha Hyprland setup?** It is preserved on the [`legacy-waybar`](../../tree/legacy-waybar) branch and the `pre-caelestia-backup` tag.
 
 </div>
 
 ---
 
-## 🖥️ System Overview
+## 🖥️ Architecture Overview
 
-| Component | Software / Details |
-| :--- | :--- |
-| **Operating System** | [CachyOS](https://cachyos.org) (Arch Linux optimized kernel) |
-| **Compositor** | [Hyprland](https://hyprland.org) configured natively in **Lua** |
-| **Status Bar** | [Waybar](https://github.com/Alexays/Waybar) with Catppuccin pill styling & interactive widgets |
-| **Session / Power Menu** | [wlogout](https://github.com/ArtsyMacaw/wlogout) (dynamic per-monitor centering) + [Rofi](https://github.com/davatorium/rofi) |
-| **Screen Locker** | [hyprlock](https://github.com/hyprwm/hyprlock) (Catppuccin Mocha clock & login) |
-| **Terminal** | [Kitty](https://sw.kovidgoyal.net/kitty/) |
-| **Shell** | Zsh + Powerlevel10k |
-| **Application Launcher** | Rofi (Type-2 Catppuccin theme) |
-| **Notification Center** | [SwayNC](https://github.com/ErikReider/SwayNotificationCenter) |
-| **File Manager** | Nautilus |
-| **Hardware Display** | HYTE Y70 Touch Screen system monitor automation (`tclock` + `btop`) |
+| Component | Hyprland (Primary) | KDE Plasma (Backup) |
+| :--- | :--- | :--- |
+| **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell-git` + `quickshell-git`) on `DP-3` | KDE Plasma 6 (Catppuccin Mocha) |
+| **Secondary Displays** | Custom Quickshell top-center workspace notches (`M3Shapes` + live app icons) on `DP-2` & `HDMI-A-1` | Standard Plasma panels |
+| **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
+| **Terminal** | Kitty (`launch-kitty.sh` + live `sequences.txt` + Caelestia ASCII `fastfetch`) | Kitty (`mocha.conf`) |
+| **File Manager** | Nautilus (auto-linked dynamic `gtk-4.0/gtk.css`) | Dolphin + Catppuccin GTK4 restored on login |
+| **System Monitor** | `btop` via `~/.config/caelestia/btop.conf` (`caelestia.theme`) | `btop` via `~/.config/btop/btop.conf` (`catppuccin_mocha.theme`) |
+| **HYTE Y70 Touch (`DP-1`)** | `hyte_y70_display.sh` (`tclock` ANSI accent + dynamic `btop`, Workspace 10) | `hyte_y70_kde.sh` + `kwinrulesrc` |
+| **Login Manager** | Custom **Caelestia Locklike SDDM** on `kwin_wayland` (2-step unlock, dynamic wallpaper + Material 3 `Colors.qml` + `~/.face` avatar sync) | Same SDDM (session switcher built in) |
+| **Keybinds** | Omarchy-prioritized binds + **`Super + K`** interactive Rofi cheat sheet (search + `Return` to execute) | Default Plasma shortcuts |
 
----
-
-## ✨ Features
-
-- **🚀 Native Lua Configuration**: Fully ported to Hyprland's `hl.*` Lua 5.5 configuration engine (`hyprland.lua`), featuring clean modular `require()` imports, programmatic loops for workspace bindings, and event hooks.
-- **🎨 Catppuccin Mocha Everywhere**: Cohesive color palette applied across Hyprland window borders, Waybar pills, Wlogout buttons, Rofi launcher, Kitty, and Hyprlock.
-- **🖥️ Smart Multi-Monitor Setup**:
-  - **DP-3** (2560×1440 @ 165Hz) — Primary gaming display (Workspaces 1–5)
-  - **DP-2** (1920×1080 @ 144Hz) — Secondary landscape display (Workspaces 6–7)
-  - **HDMI-A-1** (1920×1080 vertical, 90° rotation) — Document & coding monitor (Workspaces 8–9)
-  - **DP-1** (HYTE Y70 Touch, 270° rotation) — Dedicated chassis display (Workspace 10)
-- **📐 Fixed-Size Power Menu**: Custom monitor-aware launcher calculates exact pixel margins on the fly so buttons remain consistent (130px × 130px) whether summoned on landscape, portrait, or ultrawide screens.
-- **🤖 HYTE Y70 Automation**: Automated chassis display tiling for `tclock` and `btop`:
-  - **Hyprland**: Startup script (`hyte_y70_display.sh`) automatically tiles `tclock` and `btop` with a `-0.69` split ratio on Workspace 10 with dual-engine (Lua + Hyprlang) IPC compatibility.
-  - **KDE Plasma**: Dedicated autostart script (`hyte_y70_kde.sh`) and KWin rules (`kwinrulesrc`) that position, size, and pin borderless instances across all virtual desktops without taskbar/pager clutter.
-- **🔒 Secure Screen Locking**: Hyprlock styled with blurred backgrounds, date/time typography, and unified lock script fallback (`lock.sh`).
+> Upstream Caelestia-managed directories (`~/.config/hypr/`, `~/.config/fish/config.fish`, `~/.config/fastfetch/`, `~/.config/starship.toml`) are intentionally **not** tracked here so `caelestia update` stays conflict-free. All personal customizations live cleanly under `~/.config/caelestia/`.
 
 ---
 
-## ⌨️ Keybindings Reference
+## 🖥️ Multi-Monitor Layout
 
-### Window & Session Management
+- **`DP-3`** — Samsung Odyssey G5 (`2560×1440 @ 165Hz`, Workspaces `1–5`) · Main display (Caelestia bar, lockscreen card, SDDM wallpaper & login card)
+- **`DP-2`** — LG 24GL600F (`1920×1080 @ 144Hz`, Workspaces `6–7`) · Top-center Quickshell workspace notch, blurred lock wallpaper
+- **`HDMI-A-1`** — BenQ GW2470 (`1920×1080`, 90° portrait, Workspaces `8–9`) · Top-center Quickshell workspace notch, blurred lock wallpaper
+- **`DP-1`** — HYTE Y70 Touch (`3840×1100 @ scale 2`, 270° portrait, Workspace `10`) · Automated `tclock` + `btop` chassis monitor
+
+---
+
+## ⌨️ Keybindings Highlights (Omarchy + Caelestia)
+
+Press **`Super + K`** at any time to open the searchable, Caelestia-themed **interactive keybind cheat sheet**—type to filter and press **`Return`** to run any action immediately.
 
 | Shortcut | Action |
 | :--- | :--- |
-| <kbd>Super</kbd> + <kbd>Return</kbd> | Launch Terminal (`kitty`) |
-| <kbd>Super</kbd> + <kbd>W</kbd> | Close Active Window |
-| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> | Open File Manager (`nautilus`) |
-| <kbd>Super</kbd> + <kbd>Space</kbd> | Open Application Launcher (`rofi`) |
-| <kbd>Super</kbd> + <kbd>V</kbd> | Toggle Floating Mode |
-| <kbd>Super</kbd> + <kbd>F</kbd> | Toggle Fullscreen |
-| <kbd>Super</kbd> + <kbd>P</kbd> | Toggle Pseudo-tiling |
-| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>J</kbd> | Toggle Dwindle Split Direction |
-| <kbd>Super</kbd> + <kbd>R</kbd> | Reload Waybar (`launch.sh`) |
-| <kbd>Super</kbd> + <kbd>N</kbd> | Toggle Notification Center (`swaync`) |
-
-### Power & Session Menu
-
-| Shortcut | Action |
-| :--- | :--- |
-| <kbd>Super</kbd> + <kbd>Escape</kbd> or <kbd>Backspace</kbd> | Open / Toggle Power Menu (`wlogout`) |
-| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | Lock Screen immediately (`hyprlock`) |
-| <kbd>Power Button</kbd> | Open Power Menu |
-
-*Inside the Power Menu:* <kbd>L</kbd> Lock · <kbd>U</kbd> Suspend · <kbd>E</kbd> Logout · <kbd>H</kbd> Hibernate · <kbd>R</kbd> Reboot · <kbd>S</kbd> Shutdown · <kbd>Esc</kbd> Cancel
-
-### Navigation & Workspaces
-
-| Shortcut | Action |
-| :--- | :--- |
-| <kbd>Super</kbd> + <kbd>H</kbd> / <kbd>J</kbd> / <kbd>K</kbd> / <kbd>L</kbd> | Focus Left / Down / Up / Right (Vim keys) |
-| <kbd>Super</kbd> + <kbd>1</kbd> .. <kbd>0</kbd> | Switch to Workspace 1–10 |
-| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> .. <kbd>0</kbd> | Move Active Window to Workspace 1–10 |
-| <kbd>Super</kbd> + <kbd>Tab</kbd> | Toggle Special Scratchpad Workspace |
-| <kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>Tab</kbd> | Move Window to Special Workspace |
-| <kbd>Super</kbd> + <kbd>Scroll</kbd> | Cycle through workspaces |
-| <kbd>Super</kbd> + <kbd>LMB Drag</kbd> | Move floating window |
-| <kbd>Super</kbd> + <kbd>RMB Drag</kbd> | Resize window |
-
-### Screenshots
-
-| Shortcut | Mode |
-| :--- | :--- |
-| <kbd>Print</kbd> | Smart selection screenshot |
-| <kbd>Shift</kbd> + <kbd>Print</kbd> | Region selection screenshot |
-| <kbd>Ctrl</kbd> + <kbd>Print</kbd> | Fullscreen screenshot |
-| <kbd>Alt</kbd> + <kbd>Print</kbd> | Active window screenshot |
+| `Super + Space` | Caelestia App Launcher *(bare `Super` tap disabled)* |
+| `Super + K` | Interactive Keybind Cheat Sheet (Rofi — press `Return` to execute) |
+| `Super + Return` | Terminal (Kitty with Caelestia dynamic theme + ASCII `fastfetch`) |
+| `Super + W` | Close Active Window |
+| `Super + Shift + F` | File Manager (Nautilus) |
+| `Super + Shift + B` | Browser (Firefox) |
+| `Super + Shift + E` | Code Editor (VS Code) |
+| `Super + Arrows` / `Super + Shift + Arrows` | Focus / Move Window |
+| `Super + V` / `Super + F` / `Super + J` / `Super + P` | Float / Fullscreen / Toggle Split / Pseudo-tile |
+| `Super + 1..0` / `Super + Shift + 1..0` | Focus / Move Window to Workspace `1–10` |
+| `Super + Tab` / `Super + Shift + Tab` | Toggle / Move to Scratchpad Special Workspace |
+| `Super + N` | Toggle Caelestia Sidebar / Notifications |
+| `Super + Escape` | Caelestia Session / Power Menu (`uwsm stop` logout) |
+| `Super + Ctrl + L` | Caelestia Lockscreen |
+| `Print` / `Shift + Print` / `Ctrl + Print` / `Alt + Print` | Freeze / Region / Fullscreen / Window Screenshot |
+| `Super + Ctrl + V` / `Super + Period` | Clipboard History / Emoji Picker |
+| `Ctrl + Super + Alt + R` | Restart Caelestia Shell |
 
 ---
 
-## 📁 Repository Structure
+## 🔄 Full Disaster-Recovery / Fresh Install Guide
 
-```text
-~/.local/share/chezmoi/
-├── dot_config/
-│   ├── hypr/
-│   │   ├── hyprland.lua                 # Root Lua configuration entry point
-│   │   ├── hyprlock.conf                # Catppuccin Mocha lockscreen
-│   │   ├── colors/
-│   │   │   ├── mocha.lua                # Lua Catppuccin palette table
-│   │   │   └── mocha.conf               # Legacy palette definition
-│   │   ├── modules/                     # Modular Lua components
-│   │   │   ├── monitors.lua             # Output geometry & persistent workspaces
-│   │   │   ├── my_programs.lua          # Preferred applications
-│   │   │   ├── env.lua                  # Environment variables
-│   │   │   ├── autostart.lua            # Daemons & display initialization
-│   │   │   ├── look_and_feel.lua        # Window borders, gaps, blur, shadows
-│   │   │   ├── animations.lua           # Bezier curves & motion settings
-│   │   │   ├── layout.lua               # Dwindle & Master layout rules
-│   │   │   ├── input.lua                # Mouse, keyboard, and gestures
-│   │   │   ├── window_rules.lua         # Window & layer rules (blur)
-│   │   │   └── keybinds.lua             # Complete keybinding maps
-│   │   └── scripts/
-│   │       ├── executable_powermenu.sh  # Dynamic margin wlogout launcher
-│   │       ├── executable_lock.sh       # Multi-locker wrapper script
-│   │       └── executable_hyte_y70_display.sh # Automated chassis tiling script
-│   ├── waybar/
-│   │   ├── config.jsonc                 # Top bar layout & power module
-│   │   ├── style.css                    # Catppuccin stylesheet
-│   │   └── colors.css                   # Waybar color variables
-│   ├── wlogout/
-│   │   ├── layout                       # Actions, labels, and hotkeys
-│   │   ├── style.css                    # Frosted glass card styles
-│   │   └── icons/                       # Custom vector SVGs (lock, power, etc.)
-│   ├── rofi/                            # Application launcher & powermenu
-│   ├── kitty/                           # Kitty terminal theme and config
-│   ├── swaync/                          # Notification daemon stylesheet
-│   ├── btop/                            # System monitor theme & config
-│   ├── autostart/                       # Autostart entries (KDE Plasma Y70)
-│   └── kwinrulesrc                      # KWin rules for KDE Plasma Y70
-├── dot_local/
-│   └── bin/
-│       ├── executable_hyte_y70_kde.sh   # KDE Plasma Y70 startup script
-│       └── executable_waybar            # Waybar launcher wrapper
-├── dot_zshrc                            # Shell aliases & configuration
-├── dot_gitconfig                        # Git user configuration
-└── packages.txt                         # System dependency manifest
-```
-
----
-
-## 📥 Installation
-
-These dotfiles are managed with [**chezmoi**](https://www.chezmoi.io).
-
-### 1. Install Chezmoi & Git
-
+### 1. Install Core Packages & Restore Personal Configs
 ```bash
-sudo pacman -S --needed git chezmoi
-```
-
-### 2. Initialize & Apply Dotfiles
-
-```bash
+sudo pacman -S --needed git chezmoi paru
 chezmoi init --apply https://github.com/Xoviax/dotfiles.git
 ```
+*(Optional: install all recorded packages via `paru -S --needed - < ~/packages.txt`.)*
 
-### 3. Install Required Packages
-
-A full package manifest is included in `packages.txt`:
-
+### 2. Install Caelestia Stack & Upstream Dotfiles
+Install the `-git` packages first so Hyprland 0.57 support is satisfied (if `paru` offers `cachyos/noctalia-qs`, choose **`n`** and build `aur/quickshell-git`):
 ```bash
-sudo pacman -S --needed - < ~/packages.txt
+paru -S --needed quickshell-git caelestia-cli-git caelestia-shell-git
+caelestia install --aur-helper paru --disable-components qt,gtk,btop,foot,thunar,firefox --enable-components uwsm
+```
+Then enable dynamic wallpaper theming & Nautilus GTK4 theming:
+```bash
+caelestia scheme set -n dynamic
+~/.config/caelestia/scripts/switch-gtk4-theme.sh caelestia
 ```
 
-### 4. Verify Configuration
+### 3. Install Wayland Caelestia SDDM + NVIDIA Early KMS
+```bash
+sudo ~/.local/share/sddm-themes/caelestia-locklike/install-system.sh
+systemctl --user daemon-reload
+systemctl --user enable --now caelestia-sddm-sync.path
+```
+*(The installer deploys `caelestia-locklike` to `/usr/share/sddm/themes/`, creates `/var/lib/caelestia-sddm/` for passwordless wallpaper/color/avatar syncing, configures `kwin_wayland` for SDDM, adds NVIDIA early KMS modules to `/etc/mkinitcpio.conf`, and runs `limine-mkinitcpio`.)*
 
-You can verify the Hyprland Lua configuration at any time without restarting:
-
+### 4. Verify & Reboot
 ```bash
 Hyprland --verify-config
+sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/caelestia-locklike
 ```
 
 ---
 
-## 🔄 Switching Between Lua and Legacy Hyprlang
-
-All original `.conf` files are maintained as fallbacks. 
-- **To use Lua** (Default): Ensure [`hyprland.lua`](file:///home/xoviax/.config/hypr/hyprland.lua) exists in `~/.config/hypr/`.
-- **To revert to Hyprlang**: Simply rename or remove `hyprland.lua`, and Hyprland will automatically load [`hyprland.conf`](file:///home/xoviax/.config/hypr/hyprland.conf).
+## ⏪ Rolling Back to the Legacy Waybar Setup
+```bash
+chezmoi git -- checkout legacy-waybar
+chezmoi apply
+```
 
 ---
 

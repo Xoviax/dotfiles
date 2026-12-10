@@ -1,0 +1,24 @@
+{
+    "bar": {
+        "excludedScreens": [
+            "DP-2",
+            "HDMI-A-1",
+            "DP-1"
+        ]
+    },
+    "sidebar": {
+        "showOnHover": false
+    },
+    "lock": {
+        "enabled": true,
+        "useWallpaper": true
+    },
+    "session": {
+        "commands": {
+            "logout": [
+                "uwsm",
+                "stop"
+            ]
+        }
+    }
+}

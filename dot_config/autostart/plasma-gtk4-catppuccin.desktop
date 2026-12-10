@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Restore Catppuccin Mocha GTK4 Theme (Plasma)
+Comment=Restores Catppuccin Mocha ~/.config/gtk-4.0/gtk.css when logging into KDE Plasma
+Exec=/home/xoviax/.config/caelestia/scripts/switch-gtk4-theme.sh plasma
+OnlyShowIn=KDE;
+X-KDE-Autostart-Phase=1
+NoDisplay=true
