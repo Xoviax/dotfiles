@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HYTE Y70 Touch Display (DP-1, Workspace 10) startup tiling for tclock + btop
+# HYTE Y70 Touch Display (DP-1, Workspace 10) startup tiling for tclock + weathr + btop
 # Compatible with Caelestia Hyprland Lua config and dynamic wallpaper theming.
 
 # Detect if Hyprland is using Lua or legacy Hyprlang
@@ -13,6 +13,12 @@ dispatch() {
         case "$1" in
             workspace)
                 hyprctl dispatch "hl.dsp.focus({ workspace = $2 })"
+                ;;
+            focuswindow)
+                hyprctl dispatch "hl.dsp.focus({ window = \"$2\" })"
+                ;;
+            togglespecialworkspace)
+                hyprctl dispatch "hl.dsp.workspace.toggle_special(\"$2\")"
                 ;;
             exec)
                 shift
@@ -47,41 +53,90 @@ dispatch() {
     fi
 }
 
+wait_for_class() {
+    local cls="$1"
+    local attempts="${2:-50}" # up to 5 seconds (50 * 0.1s)
+    local i
+    for ((i = 0; i < attempts; i++)); do
+        if hyprctl clients 2>/dev/null | grep -Fq "class: $cls"; then
+            sleep 0.15
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+
+close_special_on_dp1() {
+    local special
+    special=$(hyprctl monitors 2>/dev/null | awk '
+        /^Monitor DP-1 / { in_dp1 = 1; next }
+        /^Monitor / { in_dp1 = 0 }
+        in_dp1 && /special workspace:/ {
+            sub(/^.*special workspace: */, "")
+            sub(/ *\(.*$/, "")
+            sub(/^special:/, "")
+            print
+            exit
+        }
+    ')
+    if [[ -n "$special" ]]; then
+        dispatch togglespecialworkspace "$special"
+        sleep 0.1
+    fi
+}
+
 KITTY_WRAPPER="$HOME/.config/caelestia/scripts/launch-kitty.sh"
 BTOP_CFG="$HOME/.config/caelestia/btop.conf"
+WEATHR_WIDGET="$HOME/.local/bin/weathr-widget"
 
 # Avoid duplicate instances if already running
 pkill -f "kitty.*sysmon-tclock" 2>/dev/null || true
+pkill -f "kitty.*sysmon-weather" 2>/dev/null || true
 pkill -f "kitty.*sysmon-btop" 2>/dev/null || true
-sleep 0.2
+sleep 0.25
 
 # 1. Save active workspace so we return to it afterwards
 START_WS=$(hyprctl activeworkspace 2>/dev/null | awk '/workspace ID/ {print $3; exit}')
-[ -z "$START_WS" ] && START_WS=1
+if [[ -z "$START_WS" || "$START_WS" == "10" || "$START_WS" -lt 1 ]] 2>/dev/null; then
+    START_WS=1
+fi
 
-# 2. Switch to workspace 10 (HYTE Y70)
+# 2. Switch to workspace 10 (HYTE Y70) and dismiss any special workspace covering DP-1
 dispatch workspace 10
+close_special_on_dp1
 
 # 3. Launch tclock using ANSI LightMagenta so it live-updates with Caelestia wallpaper colors
-dispatch exec "$KITTY_WRAPPER --class sysmon-tclock tclock -c LightMagenta"
+#    Use `clock -S` (no seconds) so HH:MM centers horizontally without clipping, and asymmetric
+#    top/bottom padding to offset tclock's 2-row bottom margin so [date + time] is visually centered.
+dispatch exec "$KITTY_WRAPPER --class sysmon-tclock --override font_size=13.0 --override placement_strategy=center --override 'window_padding_width=33 16 0' tclock -c LightMagenta clock -S"
+wait_for_class "sysmon-tclock"
 
-sleep 0.8
-
-# 4. Preselect downward split in dwindle layout
+# 4. Explicitly focus tclock, preselect downward split, and launch weathr
+#    font_size=6.2 + 4px padding gives ~100 cols on DP-1 (weathr-widget hides "Press 'q' to quit").
+dispatch focuswindow "class:^sysmon-tclock$"
 dispatch layoutmsg "preselect d"
+dispatch exec "$KITTY_WRAPPER --class sysmon-weather --override font_size=6.2 --override window_padding_width=4 $WEATHR_WIDGET"
+wait_for_class "sysmon-weather"
 
-# 5. Launch btop with Caelestia-themed config (keeps ~/.config/btop/btop.conf Catppuccin for Plasma)
+# 5. Explicitly focus weathr, preselect downward split, and launch btop with Caelestia-themed config
+#    (keeps ~/.config/btop/btop.conf Catppuccin for Plasma)
+dispatch focuswindow "class:^sysmon-weather$"
+dispatch layoutmsg "preselect d"
 if [[ -f "$BTOP_CFG" ]]; then
     dispatch exec "$KITTY_WRAPPER --class sysmon-btop --override font_size=7.0 btop -c $BTOP_CFG --themes-dir $HOME/.config/btop/themes"
 else
     dispatch exec "$KITTY_WRAPPER --class sysmon-btop --override font_size=7.0 btop"
 fi
+wait_for_class "sysmon-btop"
 
-sleep 0.8
-
-# 6. Move focus up to tclock and apply split ratio
-dispatch movefocus u
-dispatch layoutmsg "splitratio -0.69"
+# 6. Adjust vertical split ratios (550x1920) by targeting exact windows:
+#    - Inner split (weathr / btop): give weathr ~380px, btop ~1240px
+dispatch focuswindow "class:^sysmon-btop$"
+dispatch layoutmsg "splitratio -0.53"
+#    - Outer split (tclock / [weathr+btop]): shrink tclock slightly to ~256px for exact X/Y centering
+dispatch focuswindow "class:^sysmon-tclock$"
+dispatch layoutmsg "splitratio -0.72"
 
 # 7. Return to starting workspace
 dispatch workspace "$START_WS"

@@ -97,11 +97,28 @@ hl.bind("SUPER + P", hl.dsp.window.pseudo())
 hl.bind("ALT + Print", hl.dsp.exec_cmd("caelestia screenshot -r"))
 
 ------------------
+----  DISCORD ----
+------------------
+-- Override Caelestia's default `special:communication` (non-silent) rule so Discord
+-- opens quietly on Workspace 6 (LG 24GL600F) without stealing focus or hijacking DP-1 on boot.
+hl.window_rule({
+    name      = "discord-workspace",
+    match     = { class = "^(discord|equibop|vesktop)$" },
+    tag       = "-communication_app",
+    workspace = "6 silent",
+})
+hl.window_rule({
+    name      = "discord-updater-workspace",
+    match     = { initial_title = "^Discord Updater$" },
+    workspace = "6 silent",
+})
+
+------------------
 ----  HYTE Y70 ---
 ------------------
 hl.window_rule({
     name      = "hyte-y70-sysmon",
-    match     = { class = "^(sysmon-tclock|sysmon-btop)$" },
+    match     = { class = "^(sysmon-tclock|sysmon-weather|sysmon-btop)$" },
     workspace = "10 silent",
     float     = false,
 })

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Launch weathr with boot-time network retry, hide "Press 'q' to quit", and center the row-2 HUD."""
+
+import fcntl
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import sys
+import termios
+import time
+import tty
+
+WEATHR_BIN = shutil.which("weathr") or os.path.expanduser("~/.local/bin/weathr")
+CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+ESC_SHORT_RE = re.compile(r"\x1b[()][A-Za-z0-9]|\x1b[=><78MDEc]")
+
+
+def get_winsize(fd):
+    try:
+        return fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\x00" * 8)
+    except OSError:
+        return struct.pack("HHHH", 32, 99, 0, 0)
+
+
+def winsize_cols(ws: bytes) -> int:
+    _, cols, _, _ = struct.unpack("HHHH", ws)
+    return cols or 99
+
+
+class HudCenterFilter:
+    """Strips ' | Press \'q\' to quit' and horizontally centers weathr's row-2 HUD."""
+
+    def __init__(self, cols: int):
+        self.cols = cols
+        self.pending = ""
+        self.row = 1
+        self.col = 1
+        self.row2 = {}
+        self.last_rendered_row2 = None
+
+    def set_cols(self, cols: int):
+        if cols != self.cols:
+            self.cols = cols
+            self.last_rendered_row2 = None
+
+    def _build_centered_row2(self) -> str | None:
+        if not self.row2:
+            return None
+        max_c = max(self.cols, max(self.row2))
+        raw = "".join(self.row2.get(i, " ") for i in range(1, max_c + 1))
+
+        w_idx = raw.find("Weather:")
+        if w_idx == -1:
+            return None
+
+        hud = raw[w_idx:]
+
+        # Cut off " | Press 'q' to quit" (or partial fragments of it)
+        loc_idx = hud.find("Location:")
+        if loc_idx != -1:
+            pipe_idx = hud.find("|", loc_idx + len("Location:"))
+            if pipe_idx != -1:
+                hud = hud[:pipe_idx]
+        else:
+            press_idx = hud.find("|")
+            if press_idx != -1 and "Loading" in hud[:press_idx]:
+                hud = hud[:press_idx]
+
+        hud = hud.rstrip()
+        if not hud:
+            return None
+
+        pad_left = max(0, (self.cols - len(hud)) // 2)
+        return (" " * pad_left + hud).ljust(self.cols)[: self.cols]
+
+    def feed(self, data: bytes) -> bytes:
+        text = self.pending + data.decode("utf-8", "replace")
+        self.pending = ""
+        out = []
+        row2_touched = False
+        i = 0
+        n = len(text)
+
+        while i < n:
+            ch = text[i]
+            if ch == "\x1b":
+                rem = text[i:]
+                if rem == "\x1b" or (rem.startswith("\x1b[") and not CSI_RE.match(rem)):
+                    if len(rem) < 32:
+                        self.pending = rem
+                        break
+                if rem.startswith("\x1b]") and not OSC_RE.match(rem):
+                    if len(rem) < 128:
+                        self.pending = rem
+                        break
+
+                m = CSI_RE.match(text, i)
+                if m:
+                    params, cmd = m.groups()
+                    if cmd in ("H", "f"):
+                        parts = params.split(";") if params else ["1", "1"]
+                        self.row = int(parts[0]) if parts[0].isdigit() else 1
+                        self.col = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+                        if self.row != 2:
+                            out.append(m.group(0))
+                    elif cmd == "C":
+                        self.col += int(params) if params.isdigit() else 1
+                        if self.row != 2:
+                            out.append(m.group(0))
+                    elif cmd == "J" and params in ("", "2", "3"):
+                        self.row2.clear()
+                        self.last_rendered_row2 = None
+                        out.append(m.group(0))
+                    elif cmd == "K" and self.row == 2:
+                        if params in ("", "0"):
+                            for k in [k for k in self.row2 if k >= self.col]:
+                                del self.row2[k]
+                        elif params == "1":
+                            for k in [k for k in self.row2 if k <= self.col]:
+                                del self.row2[k]
+                        elif params == "2":
+                            self.row2.clear()
+                        row2_touched = True
+                    else:
+                        out.append(m.group(0))
+                    i = m.end()
+                    continue
+
+                m = OSC_RE.match(text, i) or ESC_SHORT_RE.match(text, i)
+                if m:
+                    out.append(m.group(0))
+                    i = m.end()
+                    continue
+
+                out.append(ch)
+                i += 1
+                continue
+
+            if ch == "\r":
+                self.col = 1
+                if self.row != 2:
+                    out.append(ch)
+                i += 1
+                continue
+            if ch == "\n":
+                self.row += 1
+                out.append(ch)
+                i += 1
+                continue
+
+            if self.row == 2 and ord(ch) >= 32:
+                self.row2[self.col] = ch
+                self.col += 1
+                row2_touched = True
+                i += 1
+                continue
+
+            out.append(ch)
+            if ord(ch) >= 32:
+                self.col += 1
+            i += 1
+
+        if row2_touched:
+            centered = self._build_centered_row2()
+            if centered is not None and centered != self.last_rendered_row2:
+                self.last_rendered_row2 = centered
+                out.append(f"\x1b7\x1b[0m\x1b[2;1H{centered}\x1b8")
+
+        return "".join(out).encode("utf-8")
+
+
+def run_once(argv) -> int:
+    stdin_fd = sys.stdin.fileno()
+    stdout_fd = sys.stdout.fileno()
+    is_tty = os.isatty(stdin_fd)
+    old_tty = termios.tcgetattr(stdin_fd) if is_tty else None
+
+    ws = get_winsize(stdin_fd) if is_tty else struct.pack("HHHH", 32, 99, 0, 0)
+
+    pid, master_fd = pty.fork()
+    if pid == 0:
+        os.execvp(WEATHR_BIN, [WEATHR_BIN] + argv)
+
+    if is_tty:
+        fcntl.ioctl(master_fd, termios.TIOCSWINSZ, ws)
+        tty.setraw(stdin_fd)
+
+    flt = HudCenterFilter(winsize_cols(ws))
+
+    def handle_winch(_signum, _frame):
+        if is_tty:
+            try:
+                new_ws = get_winsize(stdin_fd)
+                flt.set_cols(winsize_cols(new_ws))
+                fcntl.ioctl(master_fd, termios.TIOCSWINSZ, new_ws)
+                os.kill(pid, signal.SIGWINCH)
+            except OSError:
+                pass
+
+    signal.signal(signal.SIGWINCH, handle_winch)
+
+    try:
+        while True:
+            watch = [master_fd, stdin_fd] if is_tty else [master_fd]
+            try:
+                rlist, _, _ = select.select(watch, [], [], 0.2)
+            except InterruptedError:
+                continue
+
+            if master_fd in rlist:
+                try:
+                    chunk = os.read(master_fd, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                os.write(stdout_fd, flt.feed(chunk))
+
+            if is_tty and stdin_fd in rlist:
+                try:
+                    inp = os.read(stdin_fd, 1024)
+                except OSError:
+                    break
+                if not inp:
+                    break
+                os.write(master_fd, inp)
+    finally:
+        if old_tty is not None:
+            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_tty)
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
+
+
+def main():
+    argv = sys.argv[1:]
+    while True:
+        rc = run_once(argv)
+        if rc == 0:
+            break
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

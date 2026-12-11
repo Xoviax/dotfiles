@@ -1,0 +1,21 @@
+# weathr configuration for HYTE Y70 display
+hide_hud = false
+silent = true
+
+[location]
+# Auto-detect location via IP (ipinfo.io)
+auto = true
+hide = false
+
+# "city" keeps the HUD compact on the narrow 550px Y70 display ("coordinates" | "city" | "mixed")
+display = "city"
+
+# Tip: if you use PIA VPN and want a fixed location instead of your VPN exit IP,
+# set auto = false above and uncomment your coordinates below:
+# latitude = 40.7128
+# longitude = -74.0060
+
+[units]
+temperature = "celsius"
+wind_speed = "kmh"
+precipitation = "mm"
