@@ -2,7 +2,7 @@
 
 # ❄️ Xoviax's Dotfiles
 
-*A custom **Caelestia Shell** + **Hyprland 0.57 (Native Lua)** desktop on **CachyOS**, combining **Omarchy keybinds**, live **Material 3 wallpaper theming**, a **4-monitor + HYTE Y70 Touch** layout, a custom **Wayland Caelestia SDDM** login screen, and an isolated **Catppuccin Mocha KDE Plasma** backup session.*
+*A unified multi-host **Caelestia Shell** + **Hyprland 0.57 (Native Lua)** setup on **CachyOS**, managed with **Chezmoi** across both my **4-monitor + HYTE Y70 Touch desktop** and **`camael` (MSI GE75 Raider 9SE laptop)** — featuring **Omarchy keybinds**, live **Material 3 wallpaper theming**, a dynamic **audio output switcher**, **auto-hide workspace notches**, **PIA VPN integration**, a custom **Wayland Caelestia SDDM** login screen, and an isolated **Catppuccin Mocha KDE Plasma** backup session.*
 
 [![OS](https://img.shields.io/badge/OS-CachyOS%20%2F%20Arch%20Linux-blue?style=for-the-badge&logo=arch-linux)](https://cachyos.org)
 [![WM](https://img.shields.io/badge/WM-Hyprland%200.57%20Lua-00b4d8?style=for-the-badge&logo=wayland)](https://hyprland.org)
@@ -19,26 +19,62 @@
 
 | Component | Hyprland (Primary) | KDE Plasma (Backup) |
 | :--- | :--- | :--- |
-| **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell-git` + `quickshell-git`) on `DP-3` | KDE Plasma 6 (Catppuccin Mocha) |
-| **Secondary Displays** | Custom Quickshell top-center workspace notches (`M3Shapes` + live app icons) on `DP-2` & `HDMI-A-1` | Standard Plasma panels |
+| **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with drag thresholds disabled | KDE Plasma 6 (Catppuccin Mocha) |
+| **Audio Switcher** | Built-in bar `AudioPopout` + custom `StatusIcons.qml` dynamic device glyphs (`earbuds`, `headphones`, `tv`, `speaker`, muted) via version-proof Quickshell overlay | Standard Plasma audio applet |
+| **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek) on `DP-2`/`HDMI-A-1` (desktop) and `eDP-1` + externals (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
 | **Terminal** | Kitty (`launch-kitty.sh` + live `sequences.txt` + Caelestia ASCII `fastfetch`) | Kitty (`mocha.conf`) |
-| **File Manager** | Nautilus (auto-linked dynamic `gtk-4.0/gtk.css`) | Dolphin + Catppuccin GTK4 restored on login |
-| **System Monitor** | `btop` via `~/.config/caelestia/btop.conf` (`caelestia.theme`) | `btop` via `~/.config/btop/btop.conf` (`catppuccin_mocha.theme`) |
-| **HYTE Y70 Touch (`DP-1`)** | `hyte_y70_display.sh` (`tclock` ANSI accent + dynamic `btop`, Workspace 10) | `hyte_y70_kde.sh` + `kwinrulesrc` |
-| **Login Manager** | Custom **Caelestia Locklike SDDM** on `kwin_wayland` (2-step unlock, dynamic wallpaper + Material 3 `Colors.qml` + `~/.face` avatar sync) | Same SDDM (session switcher built in) |
-| **Keybinds** | Omarchy-prioritized binds + **`Super + K`** interactive Rofi cheat sheet (search + `Return` to execute) | Default Plasma shortcuts |
+| **File Manager** | Nautilus (auto-linked dynamic `gtk-4.0/gtk.css` + dynamic Material 3 Papirus folder icons via `sync-nautilus-icons.py`) | Dolphin + Plasma/Catppuccin GTK4 restored on login |
+| **VPN** | Private Internet Access (`pia-vpn.sh` event-driven server region & protocol sync into Caelestia's VPN panel) | PIA Desktop client |
+| **Screenshots** | Caelestia picker + `swappy` (saves to `~/Pictures/Screenshots`, exits on save) | Spectacle |
+| **Login Manager** | Custom **Caelestia Locklike SDDM** on `kwin_wayland` (2-step unlock, dynamic wallpaper + vibrant secondary fill + Material 3 `Colors.qml` + `~/.face` avatar sync) | Same SDDM (session switcher built in) |
+| **Keybinds** | Omarchy-prioritized binds + **`Super + K`** interactive Rofi cheat sheet (live Lua-parsed + search & `Return` to execute) | Default Plasma shortcuts |
 
-> Upstream Caelestia-managed directories (`~/.config/hypr/`, `~/.config/fish/config.fish`, `~/.config/fastfetch/`, `~/.config/starship.toml`) are intentionally **not** tracked here so `caelestia update` stays conflict-free. All personal customizations live cleanly under `~/.config/caelestia/`.
+> Upstream Caelestia-managed directories (`~/.config/hypr/`, `~/.config/fish/config.fish`, `~/.config/fastfetch/`, `~/.config/starship.toml`) are intentionally **not** tracked here so `caelestia update` stays conflict-free. All personal customizations live cleanly under `~/.config/caelestia/` and `~/.config/quickshell/caelestia/`.
 
 ---
 
-## 🖥️ Multi-Monitor Layout
+## 🔀 Multi-Host Profiles & Selective Syncing (Chezmoi)
 
+This repo uses [`.chezmoi.toml.tmpl`](.chezmoi.toml.tmpl) and [`.chezmoiignore`](.chezmoiignore) to keep shared features synced across machines while isolating hardware-specific configs:
+
+- **Auto-detected profiles** (based on hostname):
+  - **Desktop** (`isDesktop = true`): 4-monitor + HYTE Y70 Touch layout, `btop` Caelestia/Catppuccin split, `code` editor, NVIDIA VRR safeguard, Discord workspace 6 routing, `DP-3` primary SDDM.
+  - **Laptop — `camael`** (`isLaptop = true`, MSI GE75 Raider 9SE): Hybrid Intel UHD 630 + RTX 2060 `AQ_DRM_DEVICES` resolver, `codium` editor, SteelSeries per-key RGB cycler (`msi-rgb-cycle`, `XF86Launch3` hardware button, live wallpaper preview hook), PipeWire/ALSA headphone mixer fix (`analog-output-headphones.conf`), `eDP-1` primary SDDM.
+- **Per-machine feature flags** in `~/.config/chezmoi/chezmoi.toml`:
+  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableMsiRgb`, `enableHyteY70`.
+- **Version-proof Quickshell overlay**: [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) mirrors each machine's installed `/etc/xdg/quickshell/caelestia/` around tracked overrides (like `StatusIcons.qml`), so overlays survive `caelestia-shell` version differences and package upgrades cleanly.
+
+### Common Sync Workflows
+```bash
+# Push changes from the machine you edited on
+chezmoi re-add && chezmoi cd && git add -A && git commit -m "feat(...): ..." && git push
+
+# Pull all applicable updates on the other machine (host-specific files are auto-filtered)
+chezmoi update
+
+# Selective pull: preview changes and apply interactively per file
+chezmoi git pull && chezmoi diff
+chezmoi apply -i
+
+# Selective pull: apply only a specific feature/path
+chezmoi git pull && chezmoi apply ~/.config/swappy ~/.config/caelestia/scripts
+```
+
+---
+
+## 🖥️ Host Hardware & Display Layouts
+
+### Desktop (4-Monitor + HYTE Y70 Touch)
 - **`DP-3`** — Samsung Odyssey G5 (`2560×1440 @ 165Hz`, Workspaces `1–5`) · Main display (Caelestia bar, lockscreen card, SDDM wallpaper & login card)
-- **`DP-2`** — LG 24GL600F (`1920×1080 @ 144Hz`, Workspaces `6–7`) · Top-center Quickshell workspace notch, blurred lock wallpaper
-- **`HDMI-A-1`** — BenQ GW2470 (`1920×1080`, 90° portrait, Workspaces `8–9`) · Top-center Quickshell workspace notch, blurred lock wallpaper
-- **`DP-1`** — HYTE Y70 Touch (`3840×1100 @ scale 2`, 270° portrait, Workspace `10`) · Automated `tclock` + `btop` chassis monitor
+- **`DP-2`** — LG 24GL600F (`1920×1080 @ 144Hz`, Workspaces `6–7`) · Auto-hide top-center workspace notch, Discord silent routing
+- **`HDMI-A-1`** — BenQ GW2470 (`1920×1080`, 90° portrait, Workspaces `8–9`) · Auto-hide top-center workspace notch
+- **`DP-1`** — HYTE Y70 Touch (`3840×1100 @ scale 2`, 270° portrait, Workspace `10`) · Automated `tclock` + `btop` chassis monitor (`hyte_y70_display.sh`)
+
+### Laptop (`camael` — MSI GE75 Raider 9SE)
+- **`eDP-1`** — `1920×1080` primary display on Intel UHD 630 + NVIDIA RTX 2060 Mobile secondary (`AQ_DRM_DEVICES` resolved from stable PCI paths in `hypr-user.lua` & `uwsm/env-hyprland`)
+- **SteelSeries Per-Key RGB Keyboard** — `msi-rgb-cycle` (wallpaper-synced + preset modes), `XF86Launch3` hardware button (`system/camael/etc/udev/`), live wallpaper preview patch (`msi-rgb-patch-caelestia` + pacman hook), and systemd user auto-sync units
+- **Headphone Audio Fix** — User-level PipeWire/ALSA mixer override (`~/.config/alsa-card-profile/mixer/paths/analog-output-headphones.conf`) keeping `[Element Speaker]` at `volume = zero`
 
 ---
 
@@ -54,7 +90,7 @@ Press **`Super + K`** at any time to open the searchable, Caelestia-themed **int
 | `Super + W` | Close Active Window |
 | `Super + Shift + F` | File Manager (Nautilus) |
 | `Super + Shift + B` | Browser (Firefox) |
-| `Super + Shift + E` | Code Editor (VS Code) |
+| `Super + Shift + E` | Code Editor (`code` on desktop / `codium` on `camael`) |
 | `Super + Arrows` / `Super + Shift + Arrows` | Focus / Move Window |
 | `Super + V` / `Super + F` / `Super + J` / `Super + P` | Float / Fullscreen / Toggle Split / Pseudo-tile |
 | `Super + 1..0` / `Super + Shift + 1..0` | Focus / Move Window to Workspace `1–10` |
@@ -65,6 +101,7 @@ Press **`Super + K`** at any time to open the searchable, Caelestia-themed **int
 | `Print` / `Shift + Print` / `Ctrl + Print` / `Alt + Print` | Freeze / Region / Fullscreen / Window Screenshot |
 | `Super + Ctrl + V` / `Super + Period` | Clipboard History / Emoji Picker |
 | `Ctrl + Super + Alt + R` | Restart Caelestia Shell |
+| `XF86Launch3` / `Shift + XF86Launch3` *(camael)* | Next / Previous SteelSeries Keyboard RGB Effect *(works while locked)* |
 
 ---
 
@@ -75,7 +112,7 @@ Press **`Super + K`** at any time to open the searchable, Caelestia-themed **int
 sudo pacman -S --needed git chezmoi paru
 chezmoi init --apply https://github.com/Xoviax/dotfiles.git
 ```
-*(Optional: install all recorded packages via `paru -S --needed - < ~/packages.txt`.)*
+*(Optional: install recorded packages via `paru -S --needed - < ~/.local/share/chezmoi/packages.txt`.)*
 
 ### 2. Install Caelestia Stack & Upstream Dotfiles
 Install the `-git` packages first so Hyprland 0.57 support is satisfied (if `paru` offers `cachyos/noctalia-qs`, choose **`n`** and build `aur/quickshell-git`):
@@ -83,21 +120,33 @@ Install the `-git` packages first so Hyprland 0.57 support is satisfied (if `par
 paru -S --needed quickshell-git caelestia-cli-git caelestia-shell-git
 caelestia install --aur-helper paru --disable-components qt,gtk,btop,foot,thunar,firefox --enable-components uwsm
 ```
-Then enable dynamic wallpaper theming & Nautilus GTK4 + Papirus dynamic folder icons:
+Then enable dynamic wallpaper theming, Nautilus GTK4 + Papirus dynamic folder icons, and refresh the Quickshell overlay:
 ```bash
-sudo pacman -S --needed papirus-icon-theme
+sudo pacman -S --needed papirus-icon-theme swappy
 caelestia scheme set -n dynamic
 ~/.config/caelestia/scripts/sync-nautilus-icons.py
 ~/.config/caelestia/scripts/switch-gtk4-theme.sh caelestia
+chezmoi apply
 ```
 
-### 3. Install Wayland Caelestia SDDM + NVIDIA Early KMS
-```bash
-sudo ~/.local/share/sddm-themes/caelestia-locklike/install-system.sh
-systemctl --user daemon-reload
-systemctl --user enable --now caelestia-sddm-sync.path
-```
-*(The installer deploys `caelestia-locklike` to `/usr/share/sddm/themes/`, creates `/var/lib/caelestia-sddm/` for passwordless wallpaper/color/avatar syncing, configures `kwin_wayland` for SDDM, adds NVIDIA early KMS modules to `/etc/mkinitcpio.conf`, and runs `limine-mkinitcpio`.)*
+### 3. Install Wayland Caelestia SDDM & System Units
+- **Desktop (Wayland SDDM + NVIDIA Early KMS):**
+  ```bash
+  sudo ~/.local/share/sddm-themes/caelestia-locklike/install-system.sh
+  systemctl --user daemon-reload
+  systemctl --user enable --now caelestia-sddm-sync.path
+  ```
+- **Laptop (`camael` — Wayland SDDM + MSI RGB udev/hwdb/pacman hook):**
+  ```bash
+  sudo ~/.local/share/chezmoi/system/camael/install-sddm.sh
+  sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/rules.d/99-msi-rgb.rules /etc/udev/rules.d/99-msi-rgb.rules
+  sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/hwdb.d/99-msi-steelseries.hwdb /etc/udev/hwdb.d/99-msi-steelseries.hwdb
+  sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/pacman.d/hooks/99-msi-rgb-caelestia-preview.hook /etc/pacman.d/hooks/99-msi-rgb-caelestia-preview.hook
+  sudo systemd-hwdb update && sudo udevadm control --reload-rules && sudo udevadm trigger
+  systemctl --user daemon-reload
+  systemctl --user enable --now caelestia-sddm-sync.path msi-rgb-caelestia.path
+  systemctl --user enable msi-rgb-restore.service
+  ```
 
 ### 4. Verify & Reboot
 ```bash
