@@ -84,7 +84,7 @@ hl.config({
         sensitivity  = 0,
     },
 })
-{{- else }}
+{{- else if .isLaptop }}
 ------------------
 ----   ENV    ----
 ------------------
@@ -184,6 +184,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/caelestia/scripts/pia-vpn.sh watch")
 {{- end }}
 {{- if .isDesktop }}
+    -- Re-upload Kitty ANSI palette after NVIDIA suspend/resume so tclock digits never turn black
+    hl.exec_cmd("~/.config/caelestia/scripts/kitty-wake-restore.sh watch")
     -- Ensure swaync doesn't steal org.freedesktop.Notifications via D-Bus race on boot
     hl.exec_cmd("sleep 3 && pkill -x swaync")
 {{- end }}

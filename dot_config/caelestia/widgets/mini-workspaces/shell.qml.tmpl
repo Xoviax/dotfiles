@@ -151,11 +151,11 @@ ShellRoot {
 
     // Persistent workspace IDs per display
     readonly property var monitorWorkspaces: ({
-{{- if .isLaptop }}
-        "eDP-1": [1, 2, 3, 4, 5]
-{{- else }}
+{{- if .isDesktop }}
         "DP-2": [6, 7],
         "HDMI-A-1": [8, 9]
+{{- else if .isLaptop }}
+        "eDP-1": [1, 2, 3, 4, 5]
 {{- end }}
     })
 
@@ -170,10 +170,10 @@ ShellRoot {
     ]
 
     Variants {
-{{- if .isLaptop }}
-        model: Quickshell.screens
-{{- else }}
+{{- if .isDesktop }}
         model: Quickshell.screens.filter(s => s.name === "DP-2" || s.name === "HDMI-A-1")
+{{- else }}
+        model: Quickshell.screens
 {{- end }}
 
         PanelWindow {

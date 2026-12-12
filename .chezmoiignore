@@ -3,8 +3,8 @@ packages.txt
 system/**
 **/__pycache__/**
 
-{{- if .isLaptop }}
-# Desktop-only configs (ignored on camael)
+{{- if not .isDesktop }}
+# Desktop-only configs (sandalphon only)
 .config/autostart/blueman.desktop
 .config/autostart/hyte-y70-display.desktop
 .config/brave-flags.conf
@@ -12,6 +12,7 @@ system/**
 .config/caelestia/btop.conf
 .config/caelestia/monitors/**
 .config/caelestia/scripts/hyte_y70_display.sh
+.config/caelestia/scripts/kitty-wake-restore.sh
 .config/caelestia/themes
 .config/gtk-4.0/assets/**
 .config/gtk-4.0/gtk-catppuccin.css
@@ -39,7 +40,6 @@ system/**
 .config/uwsm/env-hyprland
 .local/bin/msi-rgb-*
 .p10k.zsh
-.face
 {{- end }}
 
 {{- if not .enableSwappy }}

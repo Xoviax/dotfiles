@@ -1,11 +1,21 @@
-{{- $isLaptop := eq .chezmoi.hostname "camael" -}}
+{{- $profile := "generic" -}}
+{{- if eq .chezmoi.hostname "sandalphon" -}}
+{{-   $profile = "desktop" -}}
+{{- else if eq .chezmoi.hostname "camael" -}}
+{{-   $profile = "laptop" -}}
+{{- else -}}
+{{-   $profile = promptChoiceOnce . "profile" "Select host profile (sandalphon/camael auto-detected)" (list "generic" "desktop" "laptop") "generic" -}}
+{{- end -}}
+{{- $isDesktop := eq $profile "desktop" -}}
+{{- $isLaptop := eq $profile "laptop" -}}
 
 [data]
+    profile = {{ $profile | quote }}
     isLaptop = {{ $isLaptop }}
-    isDesktop = {{ not $isLaptop }}
+    isDesktop = {{ $isDesktop }}
     hostname = {{ .chezmoi.hostname | quote }}
     enableSwappy = true
     enableMiniNotch = true
     enablePiaVpn = true
     enableMsiRgb = {{ $isLaptop }}
-    enableHyteY70 = {{ not $isLaptop }}
+    enableHyteY70 = {{ $isDesktop }}
