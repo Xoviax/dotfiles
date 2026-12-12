@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
-# Sync active Caelestia wallpaper, Material 3 Colors.qml, and ~/.face avatar into /var/lib/caelestia-sddm
-# Invoked automatically by caelestia-cli postHook AND systemd user path watcher (zero sudo needed).
+# Sync active Caelestia wallpaper, Material 3 Colors.qml, and ~/.face avatar into /var/lib/caelestia-sddm,
+# and refresh dynamic Material 3 Nautilus folder icons + GTK4 symlink under Hyprland.
+# Invoked automatically by caelestia-cli postHook AND caelestia-sddm-sync.path (zero sudo needed).
 
 set -euo pipefail
 
 DEST="/var/lib/caelestia-sddm"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia"
 
-# Exit quietly if system directory hasn't been initialized yet or isn't writable
-if [[ ! -d "$DEST" || ! -w "$DEST" ]]; then
-    exit 0
-fi
-
-# 1. Sync Material 3 Colors.qml (native QML QtObject — bypasses Qt6 XHR file:// block)
-QML_SRC="$STATE/theme/Colors.qml"
-if [[ -f "$QML_SRC" ]]; then
-    tmp_q="$DEST/.Colors.qml.tmp"
-    cp -f "$QML_SRC" "$tmp_q"
-    chmod 644 "$tmp_q"
-    mv -f "$tmp_q" "$DEST/Colors.qml"
-elif [[ -f "$STATE/scheme.json" ]]; then
-    python3 - "$STATE/scheme.json" "$DEST/Colors.qml" <<'PY'
+# Sync SDDM state only if /var/lib/caelestia-sddm has been initialized and is writable
+if [[ -d "$DEST" && -w "$DEST" ]]; then
+    # 1. Sync Material 3 Colors.qml (native QML QtObject — bypasses Qt6 XHR file:// block)
+    QML_SRC="$STATE/theme/Colors.qml"
+    if [[ -f "$QML_SRC" ]]; then
+        tmp_q="$DEST/.Colors.qml.tmp"
+        cp -f "$QML_SRC" "$tmp_q"
+        chmod 644 "$tmp_q"
+        mv -f "$tmp_q" "$DEST/Colors.qml"
+    elif [[ -f "$STATE/scheme.json" ]]; then
+        python3 - "$STATE/scheme.json" "$DEST/Colors.qml" <<'PY'
 import json, sys, os, tempfile
 src, dst = sys.argv[1], sys.argv[2]
 data = json.loads(open(src).read())
@@ -45,49 +43,50 @@ with os.fdopen(fd, "w") as f:
 os.chmod(tmp, 0o644)
 os.replace(tmp, dst)
 PY
-fi
-
-# 2. Sync active wallpaper
-WALL_PATH=""
-if [[ -f "$STATE/wallpaper/path.txt" ]]; then
-    WALL_PATH="$(tr -d '\r\n' < "$STATE/wallpaper/path.txt")"
-fi
-if [[ -z "$WALL_PATH" || ! -f "$WALL_PATH" ]] && [[ -e "$STATE/wallpaper/current" ]]; then
-    WALL_PATH="$(readlink -f "$STATE/wallpaper/current")"
-fi
-
-if [[ -n "$WALL_PATH" && -f "$WALL_PATH" ]]; then
-    ext="${WALL_PATH##*.}"
-    ext="${ext,,}"
-    tmp_w="$DEST/.wallpaper.tmp"
-    case "$ext" in
-        mp4|mkv|webm|mov|gif)
-            if command -v ffmpeg >/dev/null 2>&1; then
-                ffmpeg -y -v error -i "$WALL_PATH" -frames:v 1 -f image2 "$tmp_w"
-            fi
-            ;;
-        *)
-            cp -f "$WALL_PATH" "$tmp_w"
-            ;;
-    esac
-    if [[ -f "$tmp_w" ]]; then
-        chmod 644 "$tmp_w"
-        mv -f "$tmp_w" "$DEST/wallpaper"
     fi
-fi
 
-# 3. Sync Caelestia profile picture (~/.face) -> /var/lib/caelestia-sddm/avatar
-FACE_FILE="$HOME/.face"
-if [[ -e "$FACE_FILE" ]]; then
-    REAL_FACE="$(readlink -f "$FACE_FILE" 2>/dev/null || echo "$FACE_FILE")"
-    if [[ -f "$REAL_FACE" ]]; then
-        tmp_a="$DEST/.avatar.tmp"
-        cp -f "$REAL_FACE" "$tmp_a"
-        chmod 644 "$tmp_a"
-        mv -f "$tmp_a" "$DEST/avatar"
+    # 2. Sync active wallpaper
+    WALL_PATH=""
+    if [[ -f "$STATE/wallpaper/path.txt" ]]; then
+        WALL_PATH="$(tr -d '\r\n' < "$STATE/wallpaper/path.txt")"
     fi
-else
-    rm -f "$DEST/avatar"
+    if [[ -z "$WALL_PATH" || ! -f "$WALL_PATH" ]] && [[ -e "$STATE/wallpaper/current" ]]; then
+        WALL_PATH="$(readlink -f "$STATE/wallpaper/current")"
+    fi
+
+    if [[ -n "$WALL_PATH" && -f "$WALL_PATH" ]]; then
+        ext="${WALL_PATH##*.}"
+        ext="${ext,,}"
+        tmp_w="$DEST/.wallpaper.tmp"
+        case "$ext" in
+            mp4|mkv|webm|mov|gif)
+                if command -v ffmpeg >/dev/null 2>&1; then
+                    ffmpeg -y -v error -i "$WALL_PATH" -frames:v 1 -f image2 "$tmp_w"
+                fi
+                ;;
+            *)
+                cp -f "$WALL_PATH" "$tmp_w"
+                ;;
+        esac
+        if [[ -f "$tmp_w" ]]; then
+            chmod 644 "$tmp_w"
+            mv -f "$tmp_w" "$DEST/wallpaper"
+        fi
+    fi
+
+    # 3. Sync Caelestia profile picture (~/.face) -> /var/lib/caelestia-sddm/avatar
+    FACE_FILE="$HOME/.face"
+    if [[ -e "$FACE_FILE" ]]; then
+        REAL_FACE="$(readlink -f "$FACE_FILE" 2>/dev/null || echo "$FACE_FILE")"
+        if [[ -f "$REAL_FACE" ]]; then
+            tmp_a="$DEST/.avatar.tmp"
+            cp -f "$REAL_FACE" "$tmp_a"
+            chmod 644 "$tmp_a"
+            mv -f "$tmp_a" "$DEST/avatar"
+        fi
+    else
+        rm -f "$DEST/avatar"
+    fi
 fi
 
 # 4. Sync dynamic Material 3 Nautilus folder icons & ensure Hyprland GTK4 symlink is active

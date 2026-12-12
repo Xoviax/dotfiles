@@ -1,0 +1,3 @@
+# MSI GE75 Raider 9SE SteelSeries RGB button (scancode 0x8a -> KEY_PROG3 / XF86Launch3)
+evdev:atkbd:dmi:bvn*:bvr*:bd*:svnMicro-Star*:pnGE75Raider9SE:*
+ KEYBOARD_KEY_8a=prog3

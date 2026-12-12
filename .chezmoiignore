@@ -1,0 +1,55 @@
+README.md
+packages.txt
+system/**
+**/__pycache__/**
+
+{{- if .isLaptop }}
+# Desktop-only configs (ignored on camael)
+.config/autostart/blueman.desktop
+.config/autostart/hyte-y70-display.desktop
+.config/brave-flags.conf
+.config/btop/**
+.config/caelestia/btop.conf
+.config/caelestia/monitors/**
+.config/caelestia/scripts/hyte_y70_display.sh
+.config/caelestia/themes
+.config/gtk-4.0/assets/**
+.config/gtk-4.0/gtk-catppuccin.css
+.config/gtk-4.0/gtk.css
+.config/gtk-4.0/gtk-dark.css
+.config/gtk-4.0/settings.ini
+.config/kitty/kitty.conf.doc
+.config/kwinrulesrc
+.config/gtk-3.0/**
+.config/kwalletrc
+.config/weathr/**
+.local/bin/hyte_y70_kde.sh
+.local/bin/weathr-widget
+.local/share/sddm-themes/caelestia-locklike/install-system.sh
+{{- end }}
+
+{{- if not .isLaptop }}
+# Laptop-only configs (ignored on desktop)
+.config/alsa-card-profile/**
+.config/caelestia/scripts/aesthetic-toggles.sh
+.config/caelestia/scripts/keybinds-menu.py
+.config/caelestia/scripts/theme-menu.py
+.config/gtk-4.0/settings-catppuccin.ini
+.config/systemd/user/msi-rgb-*
+.config/uwsm/env-hyprland
+.local/bin/msi-rgb-*
+.p10k.zsh
+.face
+{{- end }}
+
+{{- if not .enableSwappy }}
+.config/swappy/**
+{{- end }}
+
+{{- if not .enableMiniNotch }}
+.config/caelestia/widgets/mini-workspaces/**
+{{- end }}
+
+{{- if not .enablePiaVpn }}
+.config/caelestia/scripts/pia-vpn.sh
+{{- end }}

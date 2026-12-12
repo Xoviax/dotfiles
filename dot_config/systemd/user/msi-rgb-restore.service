@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore last MSI GE75 keyboard RGB mode on login
+After=default.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/msi-rgb-cycle apply
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch Caelestia scheme.json for MSI keyboard RGB sync
+
+[Path]
+PathChanged=%h/.local/state/caelestia/scheme.json
+
+[Install]
+WantedBy=default.target

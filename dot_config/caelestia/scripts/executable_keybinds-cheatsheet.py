@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
 Interactive Omarchy-style Keybind Cheat Sheet for Caelestia + Hyprland (Lua 0.57+).
-- Launches a Caelestia-themed Rofi fuzzy menu showing all merged Omarchy + Caelestia keybinds
+- Launches a Caelestia-themed Rofi fuzzy menu showing merged Omarchy + Caelestia keybinds
+  read live from ~/.config/hypr/variables.lua + ~/.config/caelestia/hypr-vars.lua,
   plus any additional live binds discovered from `hyprctl binds -j`.
+- Syncs Material 3 colors from ~/.local/state/caelestia/scheme.json into rofi-colors.rasi.
 - Pressing Return immediately triggers the selected keybind.
 """
 
@@ -19,9 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-ROFI_THEME = Path.home() / ".config/caelestia/scripts/keybinds-cheatsheet.rasi"
-ROFI_COLORS = Path.home() / ".local/state/caelestia/theme/rofi-colors.rasi"
-KITTY_WRAPPER = str(Path.home() / ".config/caelestia/scripts/launch-kitty.sh")
+HOME = Path.home()
+HYPR_DIR = HOME / ".config" / "hypr"
+CAELESTIA_DIR = HOME / ".config" / "caelestia"
+ROFI_THEME = CAELESTIA_DIR / "scripts" / "keybinds-cheatsheet.rasi"
+ROFI_COLORS = HOME / ".local/state/caelestia/theme/rofi-colors.rasi"
+SCHEME_PATH = HOME / ".local/state/caelestia/scheme.json"
 
 
 @dataclass
@@ -29,8 +34,8 @@ class BindEntry:
     keys: str
     category: str
     description: str
-    kind: str  # "global" | "lua" | "exec" | "info"
-    action: str
+    kind: str  # "exec" | "dispatch" | "info"
+    action: list[str] | str
 
     @property
     def norm_key(self) -> str:
@@ -38,7 +43,8 @@ class BindEntry:
 
 
 def normalize_combo(combo: str) -> str:
-    parts = [p.strip().lower() for p in combo.replace(",", "+").split("+") if p.strip()]
+    first = combo.split("/")[0]
+    parts = [p.strip().lower() for p in first.replace(",", "+").split("+") if p.strip()]
     mods = []
     key = ""
     mod_aliases = {
@@ -63,116 +69,207 @@ def normalize_combo(combo: str) -> str:
     return "+".join(mods + ([key] if key else []))
 
 
+def load_vars() -> dict:
+    """Evaluate Caelestia's variables.lua + user's hypr-vars.lua using lua."""
+    lua_code = f"""
+package.path = "{HYPR_DIR}/?.lua;{CAELESTIA_DIR}/?.lua;" .. package.path
+package.preload["scheme.current"] = function()
+    return setmetatable({{}}, {{ __index = function() return "ffffff" end }})
+end
+local vars = require("variables")
+local ok, overrides = pcall(require, "hypr-vars")
+if ok and type(overrides) == "table" then
+    for k, v in pairs(overrides) do
+        vars[k] = v
+    end
+end
+local json = require("utils.json")
+io.write(json.encode(vars))
+"""
+    try:
+        proc = subprocess.run(["lua", "-e", lua_code], capture_output=True, text=True, timeout=2)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return json.loads(proc.stdout)
+    except Exception:
+        pass
+    return {}
+
+
+def fmt_bind(val, suffix: str = "") -> str:
+    """Format a Caelestia keybind string or list into a clean readable label."""
+    if not val:
+        return "Caelestia"
+    if isinstance(val, list):
+        items = [fmt_bind(x, suffix) for x in val if x]
+        return " / ".join(items[:2]) if items else "Caelestia"
+    s = str(val).strip()
+    if suffix:
+        s = f"{s} + {suffix}"
+    replacements = {
+        "SUPER": "Super",
+        "CTRL": "Ctrl",
+        "SHIFT": "Shift",
+        "ALT": "Alt",
+        "mouse_down": "Scroll↓",
+        "mouse_up": "Scroll↑",
+        "mouse:272": "LMB",
+        "mouse:273": "RMB",
+        "Backslash": "\\",
+        "Period": ".",
+        "Comma": ",",
+        "Minus": "-",
+        "Equal": "=",
+        "Return": "Return",
+        "Escape": "Escape",
+        "Delete": "Del",
+    }
+    for k, v in replacements.items():
+        s = s.replace(k, v)
+    return s
+
+
 def curated_binds() -> list[BindEntry]:
-    """Full Omarchy + Caelestia merged binding catalog with executable actions."""
+    """Full Omarchy + Caelestia merged binding catalog matching this machine's live config."""
+    v = load_vars()
+    term = v.get("terminal", "foot")
+    browser = v.get("browser", "firefox")
+    editor = v.get("editor", "codium")
+    explorer = v.get("fileExplorer", "thunar")
+    audio = v.get("audioSettings", "pwvucontrol")
+    sleep_cmd = v.get("sleepGestureCmd", "systemctl suspend-then-hibernate")
+    scripts = str(CAELESTIA_DIR / "scripts")
+    rgb_cycle = str(HOME / ".local/bin/msi-rgb-cycle")
+
     entries: list[BindEntry] = [
-        # Shell & Menus (direct Caelestia Shell IPC)
-        BindEntry("Super + Space", "Shell", "Open App Launcher", "exec", "caelestia shell drawers toggle launcher"),
-        BindEntry("Super + Escape", "Shell", "Open Session / Power Menu", "exec", "caelestia shell drawers toggle session"),
-        BindEntry("Super + N", "Shell", "Toggle Notification / Sidebar Drawer", "exec", "caelestia shell drawers toggle sidebar"),
-        BindEntry("Super + Shift + K", "Shell", "Toggle Dashboard Panel", "exec", "caelestia shell drawers toggle dashboard"),
-        BindEntry("Ctrl + Alt + C", "Shell", "Clear All Notifications", "exec", "caelestia shell notifs clear"),
-        BindEntry("Super + Ctrl + L", "Shell", "Lock Screen", "exec", "caelestia shell lock lock"),
-        BindEntry("Super + Alt + L", "Shell", "Restore Shell & Lock Screen", "exec", "caelestia shell -d && sleep 0.5 && caelestia shell lock lock"),
-        BindEntry("Ctrl + Alt + L", "Shell", "Suspend / Sleep System", "exec", "systemctl suspend-then-hibernate"),
-        BindEntry("Ctrl + Super + Alt + R", "Shell", "Restart Caelestia Shell", "exec", "caelestia shell -r -d"),
-        BindEntry("Ctrl + Super + Shift + R", "Shell", "Kill Caelestia Shell", "exec", "caelestia shell -k"),
-        BindEntry("Caelestia", "Shell", "Toggle Do Not Disturb", "exec", "caelestia shell notifs toggleDnd"),
-        BindEntry("Caelestia", "Shell", "Toggle Game Mode", "exec", "caelestia shell gameMode toggle"),
-        BindEntry("Caelestia", "Shell", "Toggle Idle Inhibitor", "exec", "caelestia shell idleInhibitor toggle"),
-        BindEntry("Caelestia", "Shell", "Cycle Audio Output Device", "exec", "caelestia shell audio cycleOutput"),
+        # Themes & Aesthetics
+        *([BindEntry("Super + Ctrl + Shift + Space", "Theme", "Theme / Color Scheme Picker", "exec", [f"{scripts}/theme-menu.py"])] if Path(f"{scripts}/theme-menu.py").exists() else []),
+        BindEntry("Super + Alt + Space", "Theme", "Next / Random Wallpaper", "exec", ["caelestia", "wallpaper", "-r"]),
+        BindEntry("Caelestia", "Theme", "Random Color Scheme", "exec", ["caelestia", "scheme", "set", "-r"]),
+        *([BindEntry("Caelestia", "Theme", "Toggle Light / Dark Mode", "exec", [f"{scripts}/aesthetic-toggles.sh", "mode"])] if Path(f"{scripts}/aesthetic-toggles.sh").exists() else []),
+        BindEntry("Super + Alt + ,", "Theme", "Open Caelestia Settings (Nexus)", "exec", ["caelestia", "shell", "nexus", "open"]),
+        BindEntry("Super + Shift + Space", "Theme", "Toggle Caelestia Bar", "exec", ["caelestia", "shell", "drawers", "toggle", "bar"]),
+        *([
+            BindEntry("Super + Alt + Backspace", "Theme", "Toggle Window Transparency", "exec", [f"{scripts}/aesthetic-toggles.sh", "opacity"]),
+            BindEntry("Super + Shift + Backspace", "Theme", "Toggle Window Gaps", "exec", [f"{scripts}/aesthetic-toggles.sh", "gaps"]),
+        ] if Path(f"{scripts}/aesthetic-toggles.sh").exists() else []),
+
+        # Shell & Menus
+        BindEntry(fmt_bind(v.get("kbLauncher")), "Shell", "Open App Launcher", "exec", ["caelestia", "shell", "drawers", "toggle", "launcher"]),
+        BindEntry(fmt_bind(v.get("kbSession")), "Shell", "Open Session / Power Menu", "exec", ["caelestia", "shell", "drawers", "toggle", "session"]),
+        BindEntry(fmt_bind(v.get("kbShowSidebar")), "Shell", "Toggle Notification / Sidebar Drawer", "exec", ["caelestia", "shell", "drawers", "toggle", "sidebar"]),
+        BindEntry("Caelestia", "Shell", "Toggle Dashboard Panel", "exec", ["caelestia", "shell", "drawers", "toggle", "dashboard"]),
+        BindEntry(fmt_bind(v.get("kbShowPanels")), "Shell", "Show All Shell Panels", "dispatch", ["global", "caelestia:showall"]),
+        BindEntry(fmt_bind(v.get("kbClearNotifs")), "Shell", "Clear All Notifications", "exec", ["caelestia", "shell", "notifs", "clear"]),
+        BindEntry("Caelestia", "Shell", "Toggle Do Not Disturb", "exec", ["caelestia", "shell", "notifs", "toggleDnd"]),
+        BindEntry("Caelestia", "Shell", "Toggle Game Mode", "exec", ["caelestia", "shell", "gameMode", "toggle"]),
+        BindEntry("Caelestia", "Shell", "Toggle Idle Inhibitor", "exec", ["caelestia", "shell", "idleInhibitor", "toggle"]),
+        BindEntry(fmt_bind(v.get("kbLock")), "Shell", "Lock Screen", "exec", ["caelestia", "shell", "lock", "lock"]),
+        BindEntry(fmt_bind(v.get("kbRestoreLock")), "Shell", "Restore Shell & Lock Screen", "exec", "caelestia shell -d && sleep 0.5 && caelestia shell lock lock"),
+        BindEntry(fmt_bind(v.get("kbSleep")), "Shell", "Suspend / Sleep System", "exec", sleep_cmd),
+        BindEntry("Ctrl + Super + Alt + R", "Shell", "Restart Caelestia Shell", "exec", ["caelestia", "shell", "-r", "-d"]),
+        BindEntry("Ctrl + Super + Shift + R", "Shell", "Kill Caelestia Shell", "exec", ["caelestia", "shell", "-k"]),
 
         # Apps
-        BindEntry("Super + Return", "Apps", "Open Terminal (Kitty)", "exec", KITTY_WRAPPER),
-        BindEntry("Super + Shift + B", "Apps", "Open Browser (Firefox)", "exec", "firefox"),
-        BindEntry("Super + Shift + F", "Apps", "Open File Manager (Nautilus)", "exec", "nautilus"),
-        BindEntry("Super + Shift + E", "Apps", "Open Code Editor (VS Code)", "exec", "code"),
-        BindEntry("Ctrl + Alt + V", "Apps", "Open Audio Settings (pwvucontrol)", "exec", "pwvucontrol"),
+        BindEntry(fmt_bind(v.get("kbTerminal")), "Apps", f"Open Terminal ({'kitty' if 'kitty' in term else term})", "exec", term),
+        BindEntry(fmt_bind(v.get("kbBrowser")), "Apps", f"Open Browser ({browser})", "exec", browser),
+        BindEntry(fmt_bind(v.get("kbFileExplorer")), "Apps", f"Open File Manager ({explorer})", "exec", explorer),
+        BindEntry(fmt_bind(v.get("kbEditor")), "Apps", f"Open Code Editor ({editor})", "exec", editor),
+        BindEntry(fmt_bind(v.get("kbAudioSettings")), "Apps", f"Open Audio Settings ({audio})", "exec", audio),
+        BindEntry(fmt_bind(v.get("kbSystemMonitorWs")), "Apps", "Toggle System Monitor (btop)", "exec", ["caelestia", "toggle", "sysmon"]),
 
-        # Window Management (Omarchy + Caelestia)
-        BindEntry("Super + W", "Window", "Close Active Window", "lua", "hl.dsp.window.close()"),
-        BindEntry("Super + V", "Window", "Toggle Floating Mode", "lua", "hl.dsp.window.float()"),
-        BindEntry("Super + F", "Window", "Toggle Fullscreen", "lua", 'hl.dsp.window.fullscreen({ mode = "fullscreen" })'),
-        BindEntry("Super + Alt + F", "Window", "Toggle Maximized (Bordered Fullscreen)", "lua", 'hl.dsp.window.fullscreen({ mode = "maximized" })'),
-        BindEntry("Super + J", "Window", "Toggle Dwindle Split Direction", "lua", 'hl.dsp.layout("togglesplit")'),
-        BindEntry("Super + P", "Window", "Toggle Pseudo-Tiling", "lua", "hl.dsp.window.pseudo()"),
-        BindEntry("Super + Shift + P", "Window", "Pin Window (All Workspaces)", "lua", "hl.dsp.window.pin()"),
-        BindEntry("Ctrl + Super + Backslash", "Window", "Center Active Floating Window", "lua", "hl.dsp.window.center()"),
-        BindEntry("Super + Left", "Window", "Focus Window Left", "lua", 'hl.dsp.focus({ direction = "left" })'),
-        BindEntry("Super + Right", "Window", "Focus Window Right", "lua", 'hl.dsp.focus({ direction = "right" })'),
-        BindEntry("Super + Up", "Window", "Focus Window Up", "lua", 'hl.dsp.focus({ direction = "up" })'),
-        BindEntry("Super + Down", "Window", "Focus Window Down", "lua", 'hl.dsp.focus({ direction = "down" })'),
-        BindEntry("Super + Shift + Left", "Window", "Move Window Left", "lua", 'hl.dsp.window.move({ direction = "left" })'),
-        BindEntry("Super + Shift + Right", "Window", "Move Window Right", "lua", 'hl.dsp.window.move({ direction = "right" })'),
-        BindEntry("Super + Shift + Up", "Window", "Move Window Up", "lua", 'hl.dsp.window.move({ direction = "up" })'),
-        BindEntry("Super + Shift + Down", "Window", "Move Window Down", "lua", 'hl.dsp.window.move({ direction = "down" })'),
-        BindEntry("Super + Comma", "Window", "Toggle Window Group (Tabs)", "lua", "hl.dsp.group.toggle()"),
-        BindEntry("Super + U", "Window", "Remove Window from Group", "lua", "hl.dsp.window.move({ out_of_group = true })"),
-        BindEntry("Super + Shift + Comma", "Window", "Lock Active Window Group", "lua", "hl.dsp.group.lock()"),
-        BindEntry("Alt + Tab", "Window", "Cycle Next Window", "lua", "hl.dsp.window.cycle_next()"),
-        BindEntry("Shift + Alt + Tab", "Window", "Cycle Previous Window", "lua", "hl.dsp.window.cycle_next({ next = false })"),
-        BindEntry("Super + LMB Drag", "Window", "Move Floating Window (Mouse)", "info", "Hold Super + Left Mouse Button and drag a window to move it."),
-        BindEntry("Super + RMB Drag", "Window", "Resize Window (Mouse)", "info", "Hold Super + Right Mouse Button and drag to resize a window."),
+        # Window Management
+        BindEntry(fmt_bind(v.get("kbCloseWindow")), "Window", "Close Active Window", "dispatch", ["killactive"]),
+        BindEntry(fmt_bind(v.get("kbToggleWindowFloating")), "Window", "Toggle Floating / Tiling", "dispatch", ["togglefloating"]),
+        BindEntry(fmt_bind(v.get("kbWindowFullscreen")), "Window", "Toggle Fullscreen", "dispatch", ["fullscreen", "0"]),
+        BindEntry(fmt_bind(v.get("kbWindowBorderedFullscreen")), "Window", "Toggle Maximized (Bordered)", "dispatch", ["fullscreen", "1"]),
+        BindEntry("Super + Ctrl + F", "Window", "Toggle Tiled Fullscreen", "dispatch", ["fullscreenstate", "0", "2"]),
+        BindEntry("Super + J", "Window", "Toggle Dwindle Split Direction", "dispatch", ["layoutmsg", "togglesplit"]),
+        BindEntry("Super + P", "Window", "Toggle Pseudo-Tiling", "dispatch", ["pseudo"]),
+        BindEntry(fmt_bind(v.get("kbWindowPip")), "Window", "Pop-out / PiP (Float & Pin)", "exec", "hyprctl --batch 'dispatch togglefloating ; dispatch pin'"),
+        BindEntry(fmt_bind(v.get("kbPinWindow")), "Window", "Pin Floating Window (All Workspaces)", "dispatch", ["pin"]),
+        BindEntry(fmt_bind(v.get("kbCenterWindow")), "Window", "Center Active Floating Window", "dispatch", ["centerwindow"]),
+        BindEntry(fmt_bind(v.get("kbToggleGroup")), "Window", "Toggle Window Group (Tabs)", "dispatch", ["togglegroup"]),
+        BindEntry(fmt_bind(v.get("kbUngroup")), "Window", "Remove Window from Group", "dispatch", ["moveoutofgroup"]),
+        BindEntry(fmt_bind(v.get("kbGroupLockActive")), "Window", "Lock Active Window Group", "dispatch", ["lockactivegroup", "toggle"]),
+        BindEntry(fmt_bind(v.get("kbWindowGroupCycleNext")), "Window", "Next Window in Group", "dispatch", ["changegroupactive", "f"]),
+        BindEntry(fmt_bind(v.get("kbWindowGroupCyclePrev")), "Window", "Previous Window in Group", "dispatch", ["changegroupactive", "b"]),
+        BindEntry(fmt_bind(v.get("kbWindowCycleNext")), "Window", "Cycle Next Window", "dispatch", ["cyclenext"]),
+        BindEntry(fmt_bind(v.get("kbWindowCyclePrev")), "Window", "Cycle Previous Window", "dispatch", ["cyclenext", "prev"]),
+        BindEntry("Super + Left/Right/Up/Down", "Window", "Focus Window in Direction", "info", "Press Super + Arrow Keys to move focus between windows."),
+        BindEntry("Super + Shift + Arrows", "Window", "Move Window in Direction", "info", "Press Super + Shift + Arrow Keys to move the active window."),
+        BindEntry(fmt_bind(v.get("kbWindowDecreaseWidth")), "Window", "Shrink Window Width", "dispatch", ["resizeactive", "-50", "0"]),
+        BindEntry(fmt_bind(v.get("kbWindowIncreaseWidth")), "Window", "Expand Window Width", "dispatch", ["resizeactive", "50", "0"]),
+        BindEntry(fmt_bind(v.get("kbWindowDecreaseHeight")), "Window", "Shrink Window Height", "dispatch", ["resizeactive", "0", "-50"]),
+        BindEntry(fmt_bind(v.get("kbWindowIncreaseHeight")), "Window", "Expand Window Height", "dispatch", ["resizeactive", "0", "50"]),
+        BindEntry("Super + LMB / RMB Drag", "Window", "Move / Resize Window (Mouse)", "info", "Hold Super + LMB to drag-move or Super + RMB to drag-resize."),
 
         # Special Workspaces
-        BindEntry("Super + Tab", "Special", "Toggle Scratchpad Special Workspace", "exec", "caelestia toggle specialws"),
-        BindEntry("Super + Shift + Tab", "Special", "Move Window to Scratchpad Workspace", "lua", 'hl.dsp.window.move({ workspace = "special:special" })'),
-        BindEntry("Ctrl + Super + Shift + Down", "Special", "Move Window Out of Special Workspace", "lua", 'hl.dsp.window.move({ workspace = "e+0" })'),
-        BindEntry("Ctrl + Shift + Escape", "Special", "Toggle System Monitor Workspace", "exec", "caelestia toggle sysmon"),
-        BindEntry("Super + M", "Special", "Toggle Music Workspace", "exec", "caelestia toggle music"),
-        BindEntry("Super + D", "Special", "Toggle Communication Workspace", "exec", "caelestia toggle communication"),
-        BindEntry("Super + R", "Special", "Toggle Todo Workspace", "exec", "caelestia toggle todo"),
+        BindEntry(fmt_bind(v.get("kbSpecialWs")), "Special", "Toggle Scratchpad Special Workspace", "exec", ["caelestia", "toggle", "specialws"]),
+        BindEntry(fmt_bind(v.get("kbMoveWinToWsSpecial")), "Special", "Move Window to Scratchpad", "dispatch", ["movetoworkspace", "special:special"]),
+        BindEntry(fmt_bind(v.get("kbMoveWinFromWsSpecial")), "Special", "Move Window Out of Scratchpad", "dispatch", ["movetoworkspace", "e+0"]),
+        BindEntry(fmt_bind(v.get("kbMusicWs")), "Special", "Toggle Music Workspace", "exec", ["caelestia", "toggle", "music"]),
+        BindEntry(fmt_bind(v.get("kbCommunicationWs")), "Special", "Toggle Communication Workspace", "exec", ["caelestia", "toggle", "communication"]),
+        BindEntry(fmt_bind(v.get("kbTodoWs")), "Special", "Toggle Todo Workspace", "exec", ["caelestia", "toggle", "todo"]),
 
-        # Workspaces (1-10 + Prev/Next)
-        BindEntry("Ctrl + Super + Right", "Workspace", "Switch to Next Workspace", "lua", 'hl.dsp.focus({ workspace = "+1" })'),
-        BindEntry("Ctrl + Super + Left", "Workspace", "Switch to Previous Workspace", "lua", 'hl.dsp.focus({ workspace = "-1" })'),
+        # Workspaces
+        BindEntry(fmt_bind(v.get("kbNextWs")), "Workspace", "Switch to Next Workspace", "dispatch", ["workspace", "+1"]),
+        BindEntry(fmt_bind(v.get("kbPrevWs")), "Workspace", "Switch to Previous Workspace", "dispatch", ["workspace", "-1"]),
+        BindEntry("Super + Ctrl + Tab", "Workspace", "Switch to Previous (Last) Workspace", "dispatch", ["workspace", "previous"]),
         *[
             BindEntry(
-                f"Super + {i % 10}",
+                fmt_bind(v.get("kbGoToWs"), str(i % 10)),
                 "Workspace",
                 f"Switch to Workspace {i}",
-                "lua",
-                f"hl.dsp.focus({{ workspace = {i} }})",
+                "dispatch",
+                ["workspace", str(i)],
             )
             for i in range(1, 11)
         ],
         *[
             BindEntry(
-                f"Super + Shift + {i % 10}",
+                fmt_bind(v.get("kbMoveWinToWs"), str(i % 10)),
                 "Workspace",
                 f"Move Active Window to Workspace {i}",
-                "lua",
-                f"hl.dsp.window.move({{ workspace = {i} }})",
+                "dispatch",
+                ["movetoworkspace", str(i)],
             )
             for i in range(1, 11)
         ],
 
-        # Screenshots, Recording & Picker
-        BindEntry("Print", "Capture", "Interactive Screenshot (Freeze Region)", "exec", "caelestia shell picker openFreezeClip"),
-        BindEntry("Shift + Print", "Capture", "Region Screenshot (Live)", "exec", "caelestia shell picker openClip"),
-        BindEntry("Ctrl + Print", "Capture", "Fullscreen Screenshot", "exec", "caelestia screenshot"),
-        BindEntry("Alt + Print", "Capture", "Active Region / Window Screenshot", "exec", "caelestia screenshot -r"),
-        BindEntry("Super + Shift + C", "Capture", "Color Picker (Copy Hex)", "exec", "hyprpicker -a"),
-        BindEntry("Ctrl + Alt + R", "Capture", "Record Fullscreen", "exec", "caelestia record"),
-        BindEntry("Super + Alt + R", "Capture", "Record Fullscreen with Audio", "exec", "caelestia record -s"),
-        BindEntry("Super + Shift + Alt + R", "Capture", "Record Region", "exec", "caelestia record -r"),
+        # Capture & Screenshots
+        BindEntry(fmt_bind(v.get("kbScreenshotFreeze")), "Capture", "Interactive Screenshot (Freeze Region)", "exec", ["caelestia", "shell", "picker", "openFreezeClip"]),
+        BindEntry(fmt_bind(v.get("kbScreenshotRegion")), "Capture", "Region Screenshot (Live)", "exec", ["caelestia", "shell", "picker", "openClip"]),
+        BindEntry(fmt_bind(v.get("kbScreenshot")), "Capture", "Fullscreen Screenshot", "exec", ["caelestia", "screenshot"]),
+        BindEntry("Alt + Print", "Capture", "Active Region / Window Screenshot", "exec", ["caelestia", "screenshot", "-r"]),
+        BindEntry(fmt_bind(v.get("kbColorPicker")), "Capture", "Color Picker (Copy Hex)", "exec", ["hyprpicker", "-a"]),
+        BindEntry(fmt_bind(v.get("kbRecord")), "Capture", "Record Fullscreen (Toggle)", "exec", ["caelestia", "record"]),
+        BindEntry(fmt_bind(v.get("kbRecordSound")), "Capture", "Record Fullscreen with Audio", "exec", ["caelestia", "record", "-s"]),
+        BindEntry(fmt_bind(v.get("kbRecordRegion")), "Capture", "Record Region (Toggle)", "exec", ["caelestia", "record", "-r"]),
 
-        # Clipboard & Emoji
-        BindEntry("Super + Ctrl + V", "Clipboard", "Open Clipboard History", "exec", "pkill fuzzel || caelestia clipboard"),
-        BindEntry("Super + Ctrl + Alt + V", "Clipboard", "Delete Clipboard Entry", "exec", "pkill fuzzel || caelestia clipboard -d"),
-        BindEntry("Ctrl + Shift + Alt + V", "Clipboard", "Paste Latest Clipboard Entry", "exec", 'sleep 0.5s && ydotool type -d 1 "$(cliphist list | head -1 | cliphist decode)"'),
-        BindEntry("Super + Period", "Clipboard", "Open Emoji Picker", "exec", "pkill fuzzel || caelestia emoji -p"),
+        # Clipboard & Utilities
+        BindEntry(fmt_bind(v.get("kbClipboard")), "Clipboard", "Open Clipboard History", "exec", "pkill fuzzel || caelestia clipboard"),
+        BindEntry(fmt_bind(v.get("kbClipboardDel")), "Clipboard", "Delete Clipboard Entry", "exec", "pkill fuzzel || caelestia clipboard -d"),
+        BindEntry(fmt_bind(v.get("kbEmoji")), "Clipboard", "Open Emoji Picker", "exec", "pkill fuzzel || caelestia emoji -p"),
+        *([
+            BindEntry("Super + Ctrl + Z", "Tools", "Zoom Screen In", "exec", [f"{scripts}/aesthetic-toggles.sh", "zoom-in"]),
+            BindEntry("Super + Ctrl + Alt + Z", "Tools", "Reset Screen Zoom", "exec", [f"{scripts}/aesthetic-toggles.sh", "zoom-reset"]),
+        ] if Path(f"{scripts}/aesthetic-toggles.sh").exists() else []),
 
         # Media & Audio
-        BindEntry("Ctrl + Super + Space", "Media", "Play / Pause Media", "exec", "caelestia shell mpris playPause"),
-        BindEntry("Ctrl + Super + Equal", "Media", "Next Track", "exec", "caelestia shell mpris next"),
-        BindEntry("Ctrl + Super + Minus", "Media", "Previous Track", "exec", "caelestia shell mpris previous"),
-        BindEntry("Ctrl + Super + Backspace", "Media", "Stop Media", "exec", "caelestia shell mpris stop"),
-        BindEntry("Super + Shift + M", "Media", "Mute / Unmute Audio", "exec", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),
-
-        # HYTE Y70
-        BindEntry("HYTE Y70", "Hardware", "Relaunch HYTE Y70 Display (tclock + btop)", "exec", str(Path.home() / ".config/caelestia/scripts/hyte_y70_display.sh")),
+        BindEntry(fmt_bind(v.get("kbMediaToggle")), "Media", "Play / Pause Media", "exec", ["caelestia", "shell", "mpris", "playPause"]),
+        BindEntry(fmt_bind(v.get("kbMediaNext")), "Media", "Next Track", "exec", ["caelestia", "shell", "mpris", "next"]),
+        BindEntry(fmt_bind(v.get("kbMediaPrev")), "Media", "Previous Track", "exec", ["caelestia", "shell", "mpris", "previous"]),
+        BindEntry(fmt_bind(v.get("kbMediaStop")), "Media", "Stop Media", "exec", ["caelestia", "shell", "mpris", "stop"]),
+        BindEntry(fmt_bind(v.get("kbVolumeMute")), "Media", "Mute / Unmute Audio", "exec", ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
+        BindEntry("Caelestia", "Media", "Cycle Audio Output Device", "exec", ["caelestia", "shell", "audio", "cycleOutput"]),
     ]
+
+    if Path(rgb_cycle).exists():
+        entries.extend([
+            BindEntry("XF86Launch3", "Hardware", "Next Keyboard RGB Effect", "exec", [rgb_cycle, "next"]),
+            BindEntry("Shift + XF86Launch3", "Hardware", "Previous Keyboard RGB Effect", "exec", [rgb_cycle, "prev"]),
+        ])
+
     return entries
 
 
@@ -189,47 +286,6 @@ def modmask_to_names(mask: int) -> list[str]:
     return mods
 
 
-def translate_legacy_dispatcher(dispatcher: str, arg: str) -> tuple[str, str] | None:
-    d = dispatcher.strip().lower()
-    a = arg.strip()
-    if not d:
-        return None
-    if d == "exec":
-        return ("exec", a)
-    if d == "global":
-        return ("global", a)
-    if a.startswith("hl."):
-        return ("lua", a)
-    if d in ("workspace", "focusworkspaceoncurrentmonitor"):
-        return ("lua", f'hl.dsp.focus({{ workspace = "{a}" }})')
-    if d == "movetoworkspace":
-        return ("lua", f'hl.dsp.window.move({{ workspace = "{a}" }})')
-    if d == "movetoworkspacesilent":
-        return ("lua", f'hl.dsp.window.move({{ workspace = "{a}", silent = true }})')
-    if d in ("killactive", "closewindow"):
-        return ("lua", "hl.dsp.window.close()")
-    if d == "togglefloating":
-        return ("lua", "hl.dsp.window.float()")
-    if d == "fullscreen":
-        return ("lua", 'hl.dsp.window.fullscreen({ mode = "fullscreen" })')
-    if d == "pseudo":
-        return ("lua", "hl.dsp.window.pseudo()")
-    if d == "pin":
-        return ("lua", "hl.dsp.window.pin()")
-    if d == "centerwindow":
-        return ("lua", "hl.dsp.window.center()")
-    if d == "layoutmsg":
-        return ("lua", f'hl.dsp.layout("{a}")')
-    if d == "togglespecialworkspace":
-        return ("lua", f'hl.dsp.workspace.toggle_special("{a}")' if a else "hl.dsp.workspace.toggle_special()")
-    if d == "movefocus":
-        dir_map = {"l": "left", "r": "right", "u": "up", "d": "down"}
-        return ("lua", f'hl.dsp.focus({{ direction = "{dir_map.get(a, a)}" }})')
-    if d == "lua" or dispatcher.startswith("HL.Dispatcher") or dispatcher.startswith("function:"):
-        return None
-    return ("lua", f'hl.dsp.exec_raw("{dispatcher} {arg}".gsub("%s+$", ""))')
-
-
 def discover_extra_live_binds(existing_keys: set[str]) -> list[BindEntry]:
     """Query `hyprctl binds -j` so any future user binds appear automatically."""
     if not shutil.which("hyprctl") or not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
@@ -241,9 +297,12 @@ def discover_extra_live_binds(existing_keys: set[str]) -> list[BindEntry]:
         return []
 
     extras: list[BindEntry] = []
-    skip_keys = {"super+k", "super+alt+f12", "xf86audiolowervolume", "xf86audioraisevolume", "xf86audiomute",
-                 "xf86audiomicmute", "xf86audioplay", "xf86audiopause", "xf86audionext", "xf86audioprev",
-                 "xf86audiostop", "xf86monbrightnessup", "xf86monbrightnessdown", "xf86poweroff"}
+    skip_keys = {
+        "super+k", "super+alt+f12", "xf86audiolowervolume", "xf86audioraisevolume",
+        "xf86audiomute", "xf86audiomicmute", "xf86audioplay", "xf86audiopause",
+        "xf86audionext", "xf86audioprev", "xf86audiostop", "xf86monbrightnessup",
+        "xf86monbrightnessdown", "xf86poweroff",
+    }
     for b in raw_binds:
         if b.get("mouse"):
             continue
@@ -255,64 +314,66 @@ def discover_extra_live_binds(existing_keys: set[str]) -> list[BindEntry]:
         norm = normalize_combo(combo)
         if norm in existing_keys or norm in skip_keys:
             continue
-        dispatcher = str(b.get("dispatcher") or "")
-        arg = str(b.get("arg") or "")
+        dispatcher = str(b.get("dispatcher") or "").strip()
+        arg = str(b.get("arg") or "").strip()
         desc = str(b.get("description") or "").strip()
-        translated = translate_legacy_dispatcher(dispatcher, arg)
-        if not translated:
+        if not dispatcher or dispatcher.startswith("HL.Dispatcher") or dispatcher.startswith("function:") or dispatcher.lower() == "lua":
+            continue
+        if "keybinds-cheatsheet" in arg or "keybinds-menu" in arg:
             continue
         if not desc:
             desc = f"{dispatcher}: {arg}" if arg else dispatcher
-        if "keybinds-cheatsheet" in arg:
-            continue
         existing_keys.add(norm)
-        extras.append(BindEntry(combo, "Custom", desc, translated[0], translated[1]))
+        if dispatcher.lower() == "exec":
+            extras.append(BindEntry(combo, "Custom", desc, "exec", arg))
+        else:
+            extras.append(BindEntry(combo, "Custom", desc, "dispatch", [dispatcher, arg] if arg else [dispatcher]))
     return extras
 
 
-def ensure_fallback_colors() -> None:
-    """Create a default Caelestia color palette file for Rofi if CLI hasn't generated one yet."""
-    if ROFI_COLORS.exists():
-        return
-    ROFI_COLORS.parent.mkdir(parents=True, exist_ok=True)
-    ROFI_COLORS.write_text(
-        "/* Default Caelestia fallback colors — overwritten automatically on theme change */\n"
-        "* {\n"
-        "    bg: #131317e6;\n"
-        "    bg-alt: #201f23ff;\n"
-        "    bg-elevated: #2a292eff;\n"
-        "    fg: #e5e1e7ff;\n"
-        "    fg-muted: #c8c5d1ff;\n"
-        "    accent: #c2c1ffff;\n"
-        "    on-accent: #2a2a60ff;\n"
-        "    border-col: #47464fff;\n"
-        "}\n"
-    )
-
-
-def format_row(entry: BindEntry) -> str:
-    key_col = html.escape(entry.keys.ljust(26))
-    cat_col = html.escape(f"[{entry.category}]".ljust(12))
-    desc_col = html.escape(entry.description)
-    return (
-        f"<span weight='bold' foreground='#c2c1ff'>{key_col}</span>"
-        f"<span alpha='65%'>{cat_col}</span>"
-        f"{desc_col}"
-    )
-
-
-def get_primary_hex() -> str:
-    """Read live Caelestia primary hex color for Pango keycap highlight."""
-    scheme_path = Path.home() / ".local/state/caelestia/scheme.json"
+def load_scheme_colours() -> dict[str, str]:
+    defaults = {
+        "surface": "131317",
+        "surfaceContainer": "201f23",
+        "surfaceContainerHigh": "2a292e",
+        "onSurface": "e5e1e7",
+        "onSurfaceVariant": "c8c5d1",
+        "primary": "c2c1ff",
+        "onPrimary": "2a2a60",
+        "outlineVariant": "47464f",
+    }
     try:
-        data = json.loads(scheme_path.read_text())
-        colours = data.get("colours") or data.get("colors") or {}
-        primary = colours.get("primary")
-        if isinstance(primary, str) and len(primary.lstrip("#")) == 6:
-            return "#" + primary.lstrip("#")
+        data = json.loads(SCHEME_PATH.read_text())
+        cols = data.get("colours") or data.get("colors") or {}
+        for k in list(defaults.keys()):
+            val = cols.get(k)
+            if isinstance(val, str) and len(val.lstrip("#")) == 6:
+                defaults[k] = val.lstrip("#")
     except Exception:
         pass
-    return "#c2c1ff"
+    return defaults
+
+
+def sync_rofi_colors() -> str:
+    """Keep ~/.local/state/caelestia/theme/rofi-colors.rasi synced with live Material 3 scheme.json."""
+    c = load_scheme_colours()
+    ROFI_COLORS.parent.mkdir(parents=True, exist_ok=True)
+    content = (
+        "/* Synced from ~/.local/state/caelestia/scheme.json */\n"
+        "* {\n"
+        f"    bg: #{c['surface']}e6;\n"
+        f"    bg-alt: #{c['surfaceContainer']}ff;\n"
+        f"    bg-elevated: #{c['surfaceContainerHigh']}ff;\n"
+        f"    fg: #{c['onSurface']}ff;\n"
+        f"    fg-muted: #{c['onSurfaceVariant']}ff;\n"
+        f"    accent: #{c['primary']}ff;\n"
+        f"    on-accent: #{c['onPrimary']}ff;\n"
+        f"    border-col: #{c['outlineVariant']}ff;\n"
+        "}\n"
+    )
+    if not ROFI_COLORS.exists() or ROFI_COLORS.read_text() != content:
+        ROFI_COLORS.write_text(content)
+    return f"#{c['primary']}"
 
 
 def run_action(entry: BindEntry) -> None:
@@ -321,20 +382,19 @@ def run_action(entry: BindEntry) -> None:
 
     if entry.kind == "info":
         if shutil.which("notify-send"):
-            subprocess.Popen(["notify-send", "-a", "Keybinds", entry.keys, entry.action], start_new_session=True)
+            subprocess.Popen(["notify-send", "-a", "Keybinds", entry.keys, str(entry.action)], start_new_session=True)
         return
 
-    if entry.kind == "global":
-        cmd = f'hl.dsp.global("{entry.action}")'
-        subprocess.run(["hyprctl", "dispatch", cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return
-
-    if entry.kind == "lua":
-        subprocess.run(["hyprctl", "dispatch", entry.action], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if entry.kind == "dispatch":
+        args = entry.action if isinstance(entry.action, list) else [entry.action]
+        subprocess.run(["hyprctl", "dispatch", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return
 
     if entry.kind == "exec":
-        subprocess.Popen(["bash", "-lc", entry.action], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if isinstance(entry.action, list):
+            subprocess.Popen(entry.action, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(["bash", "-lc", entry.action], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return
 
 
@@ -343,22 +403,27 @@ def main() -> int:
     existing_keys = {e.norm_key for e in entries}
     entries.extend(discover_extra_live_binds(existing_keys))
 
+    primary_hex = sync_rofi_colors()
+
     if "--list" in sys.argv:
         for e in entries:
-            print(f"{e.keys:<26} [{e.category:<9}] {e.description}  ->  ({e.kind}) {e.action}")
+            print(f"{e.keys:<30} [{e.category:<9}] {e.description}  ->  ({e.kind}) {e.action}")
         return 0
+
+    if not shutil.which("rofi"):
+        if shutil.which("notify-send"):
+            subprocess.Popen(["notify-send", "-a", "Keybinds", "Rofi not installed", "Install rofi with: sudo pacman -S rofi"])
+        print("Error: rofi is not installed. Install it with: sudo pacman -S rofi", file=sys.stderr)
+        return 1
 
     # Toggle off if already open
     if subprocess.run(["pgrep", "-f", "rofi.*Keybinds"], stdout=subprocess.DEVNULL).returncode == 0:
         subprocess.run(["pkill", "-f", "rofi.*Keybinds"], stdout=subprocess.DEVNULL)
         return 0
 
-    ensure_fallback_colors()
-    primary_hex = get_primary_hex()
-
     rows = []
     for e in entries:
-        key_col = html.escape(e.keys.ljust(26))
+        key_col = html.escape(e.keys.ljust(30) + "  ")
         cat_col = html.escape(f"[{e.category}]".ljust(12))
         desc_col = html.escape(e.description)
         rows.append(

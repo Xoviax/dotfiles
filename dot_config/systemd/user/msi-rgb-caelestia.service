@@ -1,0 +1,7 @@
+[Unit]
+Description=Sync MSI GE75 keyboard RGB to Caelestia wallpaper color
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/msi-rgb-cycle sync-caelestia

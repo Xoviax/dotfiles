@@ -1,0 +1,17 @@
+{{- if .isLaptop -}}
+[credential "https://github.com"]
+	helper = 
+	helper = !/usr/bin/gh auth git-credential
+[credential "https://gist.github.com"]
+	helper = 
+	helper = !/usr/bin/gh auth git-credential
+[user]
+	name = Rayn Yorobe
+	email = 94934137+Xoviax@users.noreply.github.com
+[init]
+	defaultBranch = main
+{{- else -}}
+[user]
+	name = Rayn Yorobe
+	email = raynyorobe@gmail.com
+{{- end }}

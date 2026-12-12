@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = caelestia-shell
+
+[Action]
+Description = Re-applying MSI keyboard RGB live wallpaper preview hook to Caelestia...
+When = PostTransaction
+Exec = /home/xoviax/.local/bin/msi-rgb-patch-caelestia

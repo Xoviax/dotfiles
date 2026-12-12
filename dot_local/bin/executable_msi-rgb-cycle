@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Cycle and manage SteelSeries per-key RGB effects on MSI GE75 Raider 9SE."""
+
+import colorsys
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+MODEL = "GE75"
+XDG_STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+STATE_DIR = XDG_STATE / "msi-rgb"
+STATE_FILE = STATE_DIR / "mode"
+LAST_COLOR_FILE = STATE_DIR / "last_caelestia_color"
+CAELESTIA_SCHEME_FILE = XDG_STATE / "caelestia" / "scheme.json"
+LOCK_FILE = Path("/tmp/msi-rgb-cycle.lock")
+PREVIEW_QUEUE_FILE = Path("/tmp/msi-rgb-preview.hex")
+
+# Ordered list of (mode_id, display_name)
+MODES = [
+    ("caelestia", "Caelestia Wallpaper"),
+    ("default", "Default"),
+    ("aqua", "Aqua"),
+    ("chakra", "Chakra"),
+    ("disco", "Disco"),
+    ("drain", "Drain"),
+    ("freeway", "Freeway"),
+    ("rainbow-split", "Rainbow Split"),
+    ("roulette", "Roulette"),
+    ("off", "Off"),
+]
+
+MODE_IDS = [m[0] for m in MODES]
+MODE_LABELS = dict(MODES)
+
+
+def find_perkeyrgb() -> str:
+    for candidate in (
+        shutil.which("msi-perkeyrgb"),
+        "/usr/local/bin/msi-perkeyrgb",
+        str(Path.home() / ".local/bin/msi-perkeyrgb"),
+    ):
+        if candidate and Path(candidate).exists():
+            return candidate
+    raise FileNotFoundError("msi-perkeyrgb not found in PATH or ~/.local/bin")
+
+
+def read_mode() -> str:
+    try:
+        mode = STATE_FILE.read_text().strip()
+        if mode in MODE_LABELS:
+            return mode
+    except OSError:
+        pass
+    return MODE_IDS[0]
+
+
+def write_mode(mode: str) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(mode + "\n")
+
+
+def tune_for_led(hex_color: str) -> str:
+    """Tune a UI hex color so it renders vividly on physical RGB keyboard LEDs."""
+    h_str = hex_color.strip().lstrip("#")
+    # Handle Qt #aarrggbb format if alpha is included
+    if len(h_str) == 8:
+        h_str = h_str[2:]
+    if len(h_str) != 6:
+        return "ffffff"
+    r = int(h_str[0:2], 16) / 255.0
+    g = int(h_str[2:4], 16) / 255.0
+    b = int(h_str[4:6], 16) / 255.0
+    h, s, _ = colorsys.rgb_to_hsv(r, g, b)
+
+    if s < 0.08:
+        # Monochrome / grayscale wallpaper -> keep neutral white
+        new_s = s
+    else:
+        # Physical RGB LEDs wash out pastel colors; boost saturation while preserving hue
+        new_s = min(1.0, max(s * 1.85, 0.80))
+
+    nr, ng, nb = colorsys.hsv_to_rgb(h, new_s, 1.0)
+    return f"{int(round(nr * 255)):02x}{int(round(ng * 255)):02x}{int(round(nb * 255)):02x}"
+
+
+def get_caelestia_color() -> str:
+    """Read the current Caelestia wallpaper/scheme accent color tuned for RGB LEDs."""
+    try:
+        data = json.loads(CAELESTIA_SCHEME_FILE.read_text())
+        colours = data.get("colours", {})
+        if data.get("name") == "dynamic" and "primaryPaletteKeyColor" in colours:
+            raw = colours["primaryPaletteKeyColor"]
+        else:
+            raw = colours.get("primary") or colours.get("primaryPaletteKeyColor") or "ffffff"
+        return tune_for_led(raw)
+    except (OSError, json.JSONDecodeError, KeyError, ValueError):
+        return "ffffff"
+
+
+def apply_solid_color(color: str, force: bool = False) -> None:
+    if not force:
+        try:
+            if LAST_COLOR_FILE.read_text().strip() == color:
+                return
+        except OSError:
+            pass
+    exe = find_perkeyrgb()
+    subprocess.run([exe, "-m", MODEL, "-s", color], check=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    LAST_COLOR_FILE.write_text(color + "\n")
+
+
+def notify(title: str, body: str) -> None:
+    if shutil.which("notify-send"):
+        subprocess.run(
+            [
+                "notify-send",
+                "-u", "low",
+                "-a", "Keyboard RGB",
+                "-i", "input-keyboard-symbolic",
+                "-h", "string:x-canonical-private-synchronous:msi-rgb",
+                title,
+                body,
+            ],
+            check=False,
+        )
+
+
+def apply_mode(mode: str, silent: bool = False, force: bool = True) -> None:
+    exe = find_perkeyrgb()
+    label = MODE_LABELS.get(mode, mode)
+
+    if mode == "caelestia":
+        color = get_caelestia_color()
+        apply_solid_color(color, force=force)
+        write_mode(mode)
+        label = f"{label} (#{color})"
+    elif mode == "off":
+        subprocess.run([exe, "-m", MODEL, "-d"], check=True)
+        write_mode(mode)
+    else:
+        subprocess.run([exe, "-m", MODEL, "-p", mode], check=True)
+        write_mode(mode)
+
+    if not silent:
+        notify("Keyboard RGB", label)
+
+
+def handle_preview(raw_hex: str) -> int:
+    # Fast-path exit when user is in another RGB mode (aqua, disco, off, etc.)
+    if read_mode() != "caelestia":
+        return 0
+
+    color = tune_for_led(raw_hex)
+    PREVIEW_QUEUE_FILE.write_text(color + "\n")
+
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK_FILE, "w") as lf:
+        try:
+            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # Running instance will pick up the latest color from PREVIEW_QUEUE_FILE
+            return 0
+
+        # Drain loop: always land on the latest previewed wallpaper color
+        while True:
+            if read_mode() != "caelestia":
+                return 0
+            try:
+                target = PREVIEW_QUEUE_FILE.read_text().strip()
+            except OSError:
+                return 0
+            if not target:
+                return 0
+            apply_solid_color(target, force=False)
+            # Re-check if another preview arrived while flashing
+            try:
+                latest = PREVIEW_QUEUE_FILE.read_text().strip()
+            except OSError:
+                return 0
+            if latest == target:
+                return 0
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    action = args[0] if args else "next"
+
+    if action == "status":
+        mode = read_mode()
+        if mode == "caelestia":
+            print(f"{mode} (#{get_caelestia_color()})")
+        else:
+            print(mode)
+        return 0
+    if action == "list":
+        for mode_id, label in MODES:
+            print(f"{mode_id}\t{label}")
+        return 0
+    if action == "preview":
+        if len(args) < 2:
+            return 2
+        return handle_preview(args[1])
+
+    blocking = action in ("sync-caelestia", "apply")
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK_FILE, "w") as lf:
+        try:
+            flags = fcntl.LOCK_EX if blocking else (fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lf, flags)
+        except BlockingIOError:
+            return 0
+
+        current = read_mode()
+        idx = MODE_IDS.index(current) if current in MODE_IDS else 0
+
+        if action == "next":
+            target = MODE_IDS[(idx + 1) % len(MODE_IDS)]
+            apply_mode(target)
+        elif action == "prev":
+            target = MODE_IDS[(idx - 1) % len(MODE_IDS)]
+            apply_mode(target)
+        elif action == "apply":
+            apply_mode(current, silent=True, force=True)
+        elif action == "sync-caelestia":
+            if current == "caelestia":
+                apply_mode("caelestia", silent=True, force=False)
+        elif action == "set":
+            if len(args) < 2 or args[1] not in MODE_LABELS:
+                print(f"Usage: {Path(sys.argv[0]).name} set <{'|'.join(MODE_IDS)}>", file=sys.stderr)
+                return 2
+            apply_mode(args[1])
+        else:
+            print(
+                f"Usage: {Path(sys.argv[0]).name} [next|prev|set <mode>|apply|sync-caelestia|preview <hex>|status|list]",
+                file=sys.stderr,
+            )
+            return 2
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

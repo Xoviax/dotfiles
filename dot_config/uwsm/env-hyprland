@@ -1,0 +1,18 @@
+# ######## Toolkit backends ########
+export GDK_BACKEND='wayland,x11'
+export QT_QPA_PLATFORM='wayland;xcb'
+export SDL_VIDEODRIVER='wayland,x11,windows'
+export CLUTTER_BACKEND='wayland'
+export ELECTRON_OZONE_PLATFORM_HINT='auto'
+
+# ####### XDG specifications #######
+export XDG_CURRENT_DESKTOP=Hyprland
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=Hyprland
+
+# ############# Others #############
+export _JAVA_AWT_WM_NONREPARENTING=1
+
+# Hybrid GPU: resolve PCI symlinks to /dev/dri/card* (no colons in paths)
+# Intel UHD 630 primary (eDP-1), NVIDIA RTX 2060 secondary (external outputs)
+export AQ_DRM_DEVICES="$(readlink -f /dev/dri/by-path/pci-0000:00:02.0-card):$(readlink -f /dev/dri/by-path/pci-0000:01:00.0-card)"

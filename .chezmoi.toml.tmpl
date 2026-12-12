@@ -1,0 +1,11 @@
+{{- $isLaptop := eq .chezmoi.hostname "camael" -}}
+
+[data]
+    isLaptop = {{ $isLaptop }}
+    isDesktop = {{ not $isLaptop }}
+    hostname = {{ .chezmoi.hostname | quote }}
+    enableSwappy = true
+    enableMiniNotch = true
+    enablePiaVpn = true
+    enableMsiRgb = {{ $isLaptop }}
+    enableHyteY70 = {{ not $isLaptop }}

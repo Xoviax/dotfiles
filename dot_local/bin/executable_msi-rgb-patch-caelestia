@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Idempotently patch Caelestia Colours.qml to live-sync MSI RGB while previewing wallpapers."""
+
+import sys
+from pathlib import Path
+
+TARGET = Path("/etc/xdg/quickshell/caelestia/services/Colours.qml")
+MARKER = "// msi-rgb-preview-start"
+ANCHOR = "    Component.onCompleted: root.requestReloadHyprRules()\n"
+
+SNIPPET = """    // msi-rgb-preview-start
+    readonly property color rgbSyncColor: root.scheme === "dynamic" ? root.palette.m3primary_paletteKeyColor : root.palette.m3primary
+    onRgbSyncColorChanged: {
+        if (root.scheme)
+            rgbSyncTimer.restart();
+    }
+
+    Timer {
+        id: rgbSyncTimer
+
+        interval: 50
+        onTriggered: Quickshell.execDetached(["/home/xoviax/.local/bin/msi-rgb-cycle", "preview", root.rgbSyncColor.toString()])
+    }
+    // msi-rgb-preview-end
+"""
+
+
+def main() -> int:
+    if not TARGET.exists():
+        print(f"Skipping: {TARGET} not found", file=sys.stderr)
+        return 0
+
+    text = TARGET.read_text()
+    if MARKER in text:
+        print(f"Already patched: {TARGET}")
+        return 0
+
+    if ANCHOR not in text:
+        print(f"Warning: anchor line not found in {TARGET}; skipping patch", file=sys.stderr)
+        return 0
+
+    patched = text.replace(ANCHOR, ANCHOR + "\n" + SNIPPET, 1)
+    TARGET.write_text(patched)
+    print(f"Patched {TARGET} for live wallpaper preview RGB sync.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
