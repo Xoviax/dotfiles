@@ -154,8 +154,6 @@ ShellRoot {
 {{- if .isDesktop }}
         "DP-2": [6, 7],
         "HDMI-A-1": [8, 9]
-{{- else if .isLaptop }}
-        "eDP-1": [1, 2, 3, 4, 5]
 {{- end }}
     })
 
@@ -172,6 +170,9 @@ ShellRoot {
     Variants {
 {{- if .isDesktop }}
         model: Quickshell.screens.filter(s => s.name === "DP-2" || s.name === "HDMI-A-1")
+{{- else if .isLaptop }}
+        // Show workspace notch only on external displays (never on built-in eDP-1)
+        model: Quickshell.screens.filter(s => !s.name.startsWith("eDP"))
 {{- else }}
         model: Quickshell.screens
 {{- end }}

@@ -21,7 +21,7 @@
 | :--- | :--- | :--- |
 | **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with drag thresholds disabled | KDE Plasma 6 (Catppuccin Mocha) |
 | **Audio Switcher** | Built-in bar `AudioPopout` + custom `StatusIcons.qml` dynamic device glyphs (`earbuds`, `headphones`, `tv`, `speaker`, muted) via version-proof Quickshell overlay | Standard Plasma audio applet |
-| **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and `eDP-1` + externals (`camael`) | Standard Plasma panels |
+| **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
 | **Terminal** | Kitty (`launch-kitty.sh` + live `sequences.txt` + Caelestia ASCII `fastfetch` + NVIDIA wake palette restore on `sandalphon`) | Kitty (`mocha.conf`) |
 | **File Manager** | Nautilus (auto-linked dynamic `gtk-4.0/gtk.css` + dynamic Material 3 Papirus folder icons via `sync-nautilus-icons.py`) | Dolphin + Plasma/Catppuccin GTK4 restored on login |
