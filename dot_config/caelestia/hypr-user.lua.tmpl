@@ -183,7 +183,7 @@ hl.on("hyprland.start", function()
     -- Keep Caelestia's PIA VPN server region & protocol live-synced (event-driven, zero polling)
     hl.exec_cmd("~/.config/caelestia/scripts/pia-vpn.sh watch")
 {{- end }}
-{{- if .isLaptop }}
+{{- if .enableDisplayWidget }}
     -- Auto-restore per-topology display layouts & prevent black screen on external disconnect
     hl.exec_cmd("~/.config/caelestia/scripts/display-profiles.py watch")
 {{- end }}

@@ -6,7 +6,6 @@ import Quickshell
 import Quickshell.Io
 import Caelestia
 import Caelestia.Config
-import Caelestia.I18n
 import qs.components
 import qs.components.controls
 import qs.services
@@ -21,16 +20,6 @@ Item {
     property bool modesExpanded: false
     property bool autoSaved: false
     property list<string> deferredLuaCalls: []
-    readonly property string profileScript: `${Quickshell.env("HOME")}/.config/caelestia/scripts/display-profiles.py`
-    property bool arrangeMode: false
-    property var draftPositions: ({})
-    property string draggingMonitor: ""
-    property bool hasArrangeChanges: false
-    property real arrangeScale: 0.06
-    property real arrangeOriginX: 0
-    property real arrangeOriginY: 0
-    property real arrangeBoundsMinX: 0
-    property real arrangeBoundsMinY: 0
     property real sliderBrightness: 1.0
     property bool draggingBrightness: false
     property int pendingBrightnessPct: -1
@@ -38,6 +27,7 @@ Item {
     property string pendingBrightnessTarget: ""
     property string pendingBrightnessBus: ""
 
+    readonly property string profileScript: `${Quickshell.env("HOME")}/.config/caelestia/scripts/display-profiles.py`
     readonly property bool isBuiltInSelected: !!(selectedMonitor?.name?.startsWith("eDP"))
     readonly property real minBrightness: 0.01
     readonly property string selectedDdcBus: {
@@ -53,18 +43,9 @@ Item {
     }
 
     readonly property var enabledMonitors: (monitors || []).filter(m => !m.disabled)
-
-    readonly property var primaryMonitor: {
-        if (!monitors || monitors.length === 0)
-            return null;
-        return monitors.find(m => m.name.startsWith("eDP")) ?? monitors.find(m => !m.disabled) ?? monitors[0];
-    }
-
-    readonly property var secondaryMonitor: {
-        if (!monitors || monitors.length < 2 || !primaryMonitor)
-            return null;
-        return monitors.find(m => m.name !== primaryMonitor.name) ?? null;
-    }
+    readonly property bool hasBuiltIn: (monitors || []).some(m => m.name.startsWith("eDP"))
+    readonly property var builtInMonitor: (monitors || []).find(m => m.name.startsWith("eDP")) ?? null
+    readonly property var externalMonitors: (monitors || []).filter(m => !m.name.startsWith("eDP"))
 
     readonly property var brightnessMonitor: selectedMonitor ? Brightness.getMonitor(selectedMonitor.name) : null
     readonly property bool hasBrightness: {
@@ -96,7 +77,6 @@ Item {
                 raw: raw,
                 spec: `${w}x${h}@${hz.toFixed(2)}`,
                 label: `${w}×${h} · ${Math.round(hz)} Hz`,
-                shortLabel: `${w}×${h}@${Math.round(hz)}Hz`,
                 pixels: w * h,
                 hz: hz
             });
@@ -128,15 +108,29 @@ Item {
     }
 
     readonly property string activeDisplayMode: {
-        if (!primaryMonitor || !secondaryMonitor)
+        if (!monitors || monitors.length < 2)
             return "";
-        if (secondaryMonitor.disabled)
-            return "laptop";
-        if (primaryMonitor.disabled)
-            return "external";
-        if (secondaryMonitor.mirrorOf && secondaryMonitor.mirrorOf !== "none")
+        if (hasBuiltIn && builtInMonitor) {
+            const allExtDisabled = externalMonitors.length > 0 && externalMonitors.every(m => m.disabled);
+            const anyExtEnabled = externalMonitors.some(m => !m.disabled);
+            const allExtMirrored = externalMonitors.length > 0 && externalMonitors.every(m => !m.disabled && m.mirrorOf && m.mirrorOf !== "none");
+            if (!builtInMonitor.disabled && allExtDisabled)
+                return "laptop";
+            if (builtInMonitor.disabled && anyExtEnabled)
+                return "external";
+            if (!builtInMonitor.disabled && allExtMirrored)
+                return "mirror";
+            return "extend";
+        }
+        // Desktop mode (no built-in eDP display)
+        const enabled = enabledMonitors;
+        if (enabled.length === 1 && selectedMonitor && enabled[0].name === selectedMonitor.name)
+            return "solo";
+        if (enabled.length === monitors.length && enabled.some(m => m.mirrorOf && m.mirrorOf !== "none"))
             return "mirror";
-        return "extend";
+        if (enabled.length === monitors.length)
+            return "all";
+        return "";
     }
 
     readonly property list<real> scalePresets: [1, 1.25, 1.5, 1.75, 2]
@@ -176,6 +170,10 @@ Item {
         return m.description || m.name;
     }
 
+    function boxesOverlap(ax: real, ay: real, aw: real, ah: real, bx: real, by: real, bw: real, bh: real): bool {
+        return ax < bx + bw - 1 && ax + aw > bx + 1 && ay < by + bh - 1 && ay + ah > by + 1;
+    }
+
     function refreshMonitors(): void {
         if (monitorQuery.running)
             return;
@@ -205,8 +203,8 @@ Item {
 
     function applyLuaBatch(luaCalls: list<string>, unmirrorOutputs: list<string>): void {
         if (unmirrorOutputs && unmirrorOutputs.length > 0) {
-            // Workaround for Hyprland 0.57 bug: passing mirror="" fails to re-publish wl_output.
-            // Briefly disabling then re-enabling cleanly drops mirror and restores wl_output for Quickshell.
+            // Hyprland 0.57 workaround: un-mirroring via mirror="" fails to re-publish wl_output.
+            // Briefly disable then re-enable cleanly so Quickshell sees the display immediately.
             const disableCalls = unmirrorOutputs.map(name => `hl.monitor({ output = "${name}", disabled = true })`);
             deferredLuaCalls = luaCalls;
             applyProc.command = ["hyprctl", "eval", disableCalls.join("; ")];
@@ -214,8 +212,7 @@ Item {
             return;
         }
         deferredLuaCalls = [];
-        const code = luaCalls.join("; ");
-        applyProc.command = ["hyprctl", "eval", code];
+        applyProc.command = ["hyprctl", "eval", luaCalls.join("; ")];
         applyProc.running = true;
     }
 
@@ -316,14 +313,12 @@ Item {
                     moved = true;
                 }
 
-                // Final safety check: if still overlapping, push cleanly to right edge
                 if (boxesOverlap(mx, my, newW, newH, nx, ny, oW, oH)) {
                     nx = mx + newW;
                     moved = true;
                 }
 
                 if (moved) {
-                    // Normalize if shifted negative
                     if (nx < 0 || ny < 0) {
                         const shiftX = nx < 0 ? -nx : 0;
                         const shiftY = ny < 0 ? -ny : 0;
@@ -345,267 +340,85 @@ Item {
         applyLuaBatch(calls, (!spec.disabled && !isMirrored) ? currentlyMirroredOutputs([m.name]) : []);
     }
 
-    function applyDisplayMode(preset: string): void {
-        if (!primaryMonitor || !secondaryMonitor)
+    function applyLaptopMode(preset: string): void {
+        if (!builtInMonitor || externalMonitors.length === 0)
             return;
 
-        const p = primaryMonitor;
-        const s = secondaryMonitor;
-        const pW = Math.round(logicalWidth(p));
+        const p = builtInMonitor;
+        const exts = externalMonitors;
+        const calls = [];
+        const enableNames = [];
 
         if (preset === "laptop") {
-            applyLuaBatch([
-                formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })),
-                formatMonitorLua(buildSpecForMonitor(s, { disabled: true }))
-            ], []);
+            calls.push(formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })));
+            for (const e of exts)
+                calls.push(formatMonitorLua(buildSpecForMonitor(e, { disabled: true })));
+            applyLuaBatch(calls, []);
         } else if (preset === "external") {
-            applyLuaBatch([
-                formatMonitorLua(buildSpecForMonitor(s, { disabled: false, position: "0x0", mirror: "none" })),
-                formatMonitorLua(buildSpecForMonitor(p, { disabled: true }))
-            ], currentlyMirroredOutputs([s.name]));
+            // Enable ALL external monitors side-by-side and disable built-in eDP
+            let curX = 0;
+            for (const e of exts) {
+                calls.push(formatMonitorLua(buildSpecForMonitor(e, { disabled: false, position: `${curX}x0`, mirror: "none" })));
+                enableNames.push(e.name);
+                curX += Math.round(logicalWidth(e));
+            }
+            calls.push(formatMonitorLua(buildSpecForMonitor(p, { disabled: true })));
+            applyLuaBatch(calls, currentlyMirroredOutputs(enableNames));
         } else if (preset === "mirror") {
-            applyLuaBatch([
-                formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })),
-                formatMonitorLua(buildSpecForMonitor(s, { disabled: false, position: "auto", mirror: p.name }))
-            ], []);
+            calls.push(formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })));
+            for (const e of exts)
+                calls.push(formatMonitorLua(buildSpecForMonitor(e, { disabled: false, position: "auto", mirror: p.name })));
+            applyLuaBatch(calls, []);
         } else if (preset === "extend") {
-            applyLuaBatch([
-                formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })),
-                formatMonitorLua(buildSpecForMonitor(s, { disabled: false, position: `${pW}x0`, mirror: "none" }))
-            ], currentlyMirroredOutputs([p.name, s.name]));
+            // Enable built-in eDP + ALL external monitors side-by-side
+            let curX = 0;
+            calls.push(formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })));
+            enableNames.push(p.name);
+            curX += Math.round(logicalWidth(p));
+            for (const e of exts) {
+                calls.push(formatMonitorLua(buildSpecForMonitor(e, { disabled: false, position: `${curX}x0`, mirror: "none" })));
+                enableNames.push(e.name);
+                curX += Math.round(logicalWidth(e));
+            }
+            applyLuaBatch(calls, currentlyMirroredOutputs(enableNames));
         }
     }
 
-    function enterArrangeMode(): void {
-        const list = enabledMonitors;
-        if (list.length < 2)
+    function applyDesktopMode(preset: string): void {
+        if (!monitors || monitors.length < 2 || !selectedMonitor)
             return;
-        const drafts = {};
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        let maxW = 0, maxH = 0;
-        for (const m of list) {
-            const w = logicalWidth(m);
-            const h = logicalHeight(m);
-            drafts[m.name] = { x: Math.round(m.x), y: Math.round(m.y) };
-            minX = Math.min(minX, m.x);
-            minY = Math.min(minY, m.y);
-            maxX = Math.max(maxX, m.x + w);
-            maxY = Math.max(maxY, m.y + h);
-            maxW = Math.max(maxW, w);
-            maxH = Math.max(maxH, h);
-        }
-        draftPositions = drafts;
-        hasArrangeChanges = false;
-        draggingMonitor = "";
 
-        // Freeze a spacious coordinate frame so monitors can be dragged above/below/left/right without canvas rescaling
-        const spanW = Math.max(1, (maxX - minX) + maxW * 0.85);
-        const spanH = Math.max(1, (maxY - minY) + maxH * 1.15);
-        const canvasW = Math.max(260, previewCard.width - 20);
-        const canvasH = 192;
-        arrangeScale = Math.min(canvasW / spanW, canvasH / spanH);
-
-        const contentW = (maxX - minX) * arrangeScale;
-        const contentH = (maxY - minY) * arrangeScale;
-        arrangeBoundsMinX = minX;
-        arrangeBoundsMinY = minY;
-        arrangeOriginX = (previewCard.width - contentW) / 2;
-        arrangeOriginY = (212 - contentH) / 2;
-        arrangeMode = true;
-        modesExpanded = false;
-    }
-
-    function cancelArrangeMode(): void {
-        arrangeMode = false;
-        draggingMonitor = "";
-        hasArrangeChanges = false;
-        draftPositions = ({});
-    }
-
-    function monitorDraftPos(m: var): var {
-        if (arrangeMode && draftPositions && draftPositions[m.name])
-            return draftPositions[m.name];
-        return { x: Math.round(m.x), y: Math.round(m.y) };
-    }
-
-    function boxesOverlap(ax: real, ay: real, aw: real, ah: real, bx: real, by: real, bw: real, bh: real): bool {
-        return ax < bx + bw - 1 && ax + aw > bx + 1 && ay < by + bh - 1 && ay + ah > by + 1;
-    }
-
-    function snapMonitorPosition(monName: string, candX: real, candY: real, enforceFlush: bool): var {
-        const mon = enabledMonitors.find(m => m.name === monName);
-        if (!mon)
-            return { x: Math.round(candX), y: Math.round(candY) };
-        const wA = logicalWidth(mon);
-        const hA = logicalHeight(mon);
-        const others = enabledMonitors.filter(m => m.name !== monName).map(m => {
-            const p = monitorDraftPos(m);
-            return { name: m.name, x: p.x, y: p.y, w: logicalWidth(m), h: logicalHeight(m) };
-        });
-        if (others.length === 0)
-            return { x: Math.round(candX), y: Math.round(candY) };
-
-        const snapDist = Math.max(120, Math.round(16 / Math.max(0.01, arrangeScale)));
-
-        let bestX = candX;
-        let bestXDist = snapDist;
-        let bestY = candY;
-        let bestYDist = snapDist;
-
-        for (const b of others) {
-            const xCandidates = [
-                b.x + b.w,                   // A left flush with B right
-                b.x - wA,                    // A right flush with B left
-                b.x,                         // left aligned
-                b.x + b.w - wA,              // right aligned
-                b.x + (b.w - wA) / 2         // center X aligned
-            ];
-            for (const cx of xCandidates) {
-                const d = Math.abs(candX - cx);
-                if (d < bestXDist) {
-                    bestXDist = d;
-                    bestX = cx;
-                }
-            }
-
-            const yCandidates = [
-                b.y + b.h,                   // A top flush with B bottom
-                b.y - hA,                    // A bottom flush with B top
-                b.y,                         // top aligned
-                b.y + b.h - hA,              // bottom aligned
-                b.y + (b.h - hA) / 2         // center Y aligned
-            ];
-            for (const cy of yCandidates) {
-                const d = Math.abs(candY - cy);
-                if (d < bestYDist) {
-                    bestYDist = d;
-                    bestY = cy;
-                }
-            }
-        }
-
-        let rx = Math.round(bestX);
-        let ry = Math.round(bestY);
-
-        if (!enforceFlush)
-            return { x: rx, y: ry };
-
-        // On release: ensure zero overlaps and flush adjacency to at least one other monitor
-        let overlapping = false;
-        let touching = false;
-        for (const b of others) {
-            if (boxesOverlap(rx, ry, wA, hA, b.x, b.y, b.w, b.h))
-                overlapping = true;
-            const touchX = (Math.abs(rx - (b.x + b.w)) <= 2 || Math.abs((rx + wA) - b.x) <= 2) && (ry < b.y + b.h - 10 && ry + hA > b.y + 10);
-            const touchY = (Math.abs(ry - (b.y + b.h)) <= 2 || Math.abs((ry + hA) - b.y) <= 2) && (rx < b.x + b.w - 10 && rx + wA > b.x + 10);
-            if (touchX || touchY)
-                touching = true;
-        }
-
-        if (!overlapping && touching)
-            return { x: rx, y: ry };
-
-        // Project onto the nearest non-overlapping flush side of any stationary monitor
-        let bestPos = null;
-        let bestScore = Infinity;
-
-        for (const b of others) {
-            const minOverlapY = Math.min(hA, b.h) * 0.25;
-            const minOverlapX = Math.min(wA, b.w) * 0.25;
-            const clampedY = Math.max(b.y - hA + minOverlapY, Math.min(b.y + b.h - minOverlapY, ry));
-            const clampedX = Math.max(b.x - wA + minOverlapX, Math.min(b.x + b.w - minOverlapX, rx));
-
-            const sides = [
-                { x: Math.round(b.x + b.w), y: Math.round(clampedY) },  // right of B
-                { x: Math.round(b.x - wA),  y: Math.round(clampedY) },  // left of B
-                { x: Math.round(clampedX),  y: Math.round(b.y - hA) },  // above B
-                { x: Math.round(clampedX),  y: Math.round(b.y + b.h) }  // below B
-            ];
-
-            for (const c of sides) {
-                // Re-snap alignment along the free axis
-                let sx = c.x;
-                let sy = c.y;
-                if (sx === Math.round(b.x + b.w) || sx === Math.round(b.x - wA)) {
-                    for (const ay of [b.y, b.y + b.h - hA, b.y + (b.h - hA) / 2]) {
-                        if (Math.abs(sy - ay) < snapDist) {
-                            sy = Math.round(ay);
-                            break;
-                        }
-                    }
-                } else {
-                    for (const ax of [b.x, b.x + b.w - wA, b.x + (b.w - wA) / 2]) {
-                        if (Math.abs(sx - ax) < snapDist) {
-                            sx = Math.round(ax);
-                            break;
-                        }
-                    }
-                }
-
-                let collides = false;
-                for (const other of others) {
-                    if (boxesOverlap(sx, sy, wA, hA, other.x, other.y, other.w, other.h)) {
-                        collides = true;
-                        break;
-                    }
-                }
-                if (collides)
-                    continue;
-
-                const dist = Math.hypot(sx - candX, sy - candY);
-                if (dist < bestScore) {
-                    bestScore = dist;
-                    bestPos = { x: sx, y: sy };
-                }
-            }
-        }
-
-        return bestPos ?? { x: rx, y: ry };
-    }
-
-    function updateDraftPosition(monName: string, nx: int, ny: int): void {
-        const next = Object.assign({}, draftPositions);
-        next[monName] = { x: nx, y: ny };
-        draftPositions = next;
-        hasArrangeChanges = true;
-    }
-
-    function applyArrangeMode(): void {
-        const list = enabledMonitors;
-        if (list.length === 0) {
-            cancelArrangeMode();
-            return;
-        }
-        let minX = Infinity, minY = Infinity;
-        for (const m of list) {
-            const p = monitorDraftPos(m);
-            minX = Math.min(minX, p.x);
-            minY = Math.min(minY, p.y);
-        }
+        const target = selectedMonitor;
+        const others = monitors.filter(m => m.name !== target.name);
         const calls = [];
-        for (const m of list) {
-            const p = monitorDraftPos(m);
-            const nx = Math.round(p.x - minX);
-            const ny = Math.round(p.y - minY);
-            calls.push(formatMonitorLua(buildSpecForMonitor(m, {
-                disabled: false,
-                position: `${nx}x${ny}`,
-                mirror: "none"
-            })));
+        const enableNames = [];
+
+        if (preset === "solo") {
+            // Enable ONLY the selected monitor (e.g. TCL TV) and disable all others
+            calls.push(formatMonitorLua(buildSpecForMonitor(target, { disabled: false, position: "0x0", mirror: "none" })));
+            enableNames.push(target.name);
+            for (const o of others)
+                calls.push(formatMonitorLua(buildSpecForMonitor(o, { disabled: true })));
+            applyLuaBatch(calls, currentlyMirroredOutputs(enableNames));
+        } else if (preset === "all") {
+            // Enable all connected monitors without overlap
+            const ordered = [...monitors].sort((a, b) => a.x - b.x);
+            let curX = 0;
+            for (const m of ordered) {
+                calls.push(formatMonitorLua(buildSpecForMonitor(m, { disabled: false, position: `${curX}x0`, mirror: "none" })));
+                enableNames.push(m.name);
+                curX += Math.round(logicalWidth(m));
+            }
+            applyLuaBatch(calls, currentlyMirroredOutputs(enableNames));
+        } else if (preset === "mirror") {
+            calls.push(formatMonitorLua(buildSpecForMonitor(target, { disabled: false, position: "0x0", mirror: "none" })));
+            for (const o of others)
+                calls.push(formatMonitorLua(buildSpecForMonitor(o, { disabled: false, position: "auto", mirror: target.name })));
+            applyLuaBatch(calls, []);
         }
-        arrangeMode = false;
-        draggingMonitor = "";
-        hasArrangeChanges = false;
-        draftPositions = ({});
-        applyLuaBatch(calls, currentlyMirroredOutputs(list.map(m => m.name)));
-        Toaster.toast("Arrangement applied", "Remembered automatically for this display setup", "open_with");
     }
 
     function resetLayout(): void {
-        arrangeMode = false;
-        draggingMonitor = "";
-        hasArrangeChanges = false;
-        draftPositions = ({});
         autoSaveTimer.stop();
         resetProc.command = [profileScript, "reset"];
         resetProc.running = true;
@@ -687,6 +500,13 @@ Item {
         }
     }
 
+    Connections {
+        target: Hypr.monitors
+        function onValuesChanged(): void {
+            refreshTimer.restart();
+        }
+    }
+
     Timer {
         id: brightnessThrottle
         interval: 60
@@ -698,13 +518,6 @@ Item {
         onExited: {
             if (root.pendingBrightnessPct >= 0)
                 brightnessThrottle.restart();
-        }
-    }
-
-    Connections {
-        target: Hypr.monitors
-        function onValuesChanged(): void {
-            refreshTimer.restart();
         }
     }
 
@@ -826,38 +639,31 @@ Item {
                 Layout.fillWidth: true
             }
 
+            // Opens the spacious centered floating Arrange overlay window
             IconTextButton {
                 visible: root.enabledMonitors.length >= 2
-                icon: root.arrangeMode ? "close" : "open_with"
-                text: root.arrangeMode ? "Done" : "Arrange"
-                inactiveColour: root.arrangeMode ? Colours.palette.m3primary : Colours.tPalette.m3surfaceContainerHigh
-                inactiveOnColour: root.arrangeMode ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                icon: "open_with"
+                text: "Arrange"
+                inactiveColour: Colours.tPalette.m3surfaceContainerHigh
+                inactiveOnColour: Colours.palette.m3onSurface
                 verticalPadding: Tokens.padding.extraSmall
                 horizontalPadding: Tokens.padding.small
                 onClicked: {
-                    if (root.arrangeMode)
-                        root.cancelArrangeMode();
-                    else
-                        root.enterArrangeMode();
+                    root.popouts.hasCurrent = false;
+                    DisplayArrange.open();
                 }
             }
         }
 
-        // Spatial Layout Preview Card (supports drag-and-snap in Arrange mode)
+        // Spatial Layout Preview Card (proportional for 1–4+ monitors)
         StyledRect {
             id: previewCard
 
             Layout.fillWidth: true
-            implicitHeight: root.arrangeMode ? 220 : 116
+            implicitHeight: 112
             radius: Tokens.rounding.large
             color: Colours.tPalette.m3surfaceContainer
-            border.width: root.arrangeMode ? 1 : 0
-            border.color: Colours.palette.m3primary
             clip: true
-
-            Behavior on implicitHeight {
-                Anim {}
-            }
 
             readonly property var bounds: {
                 const list = root.enabledMonitors;
@@ -881,27 +687,12 @@ Item {
             }
 
             readonly property real pad: 12
-            readonly property real activeScale: root.arrangeMode ? root.arrangeScale : Math.min(
+            readonly property real activeScale: Math.min(
                 (width - pad * 2) / bounds.width,
                 (height - pad * 2) / bounds.height
             )
-            readonly property real originX: root.arrangeMode ? root.arrangeOriginX : (width - bounds.width * activeScale) / 2
-            readonly property real originY: root.arrangeMode ? root.arrangeOriginY : (height - bounds.height * activeScale) / 2
-            readonly property real refMinX: root.arrangeMode ? root.arrangeBoundsMinX : bounds.minX
-            readonly property real refMinY: root.arrangeMode ? root.arrangeBoundsMinY : bounds.minY
-
-            // Subtle helper hint in Arrange mode
-            StyledText {
-                visible: root.arrangeMode
-                anchors.bottom: parent.bottom
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottomMargin: 4
-                text: "Drag displays to rearrange · snaps to edges"
-                color: Colours.palette.m3onSurfaceVariant
-                opacity: 0.7
-                font: Tokens.font.label.small
-                z: 0
-            }
+            readonly property real originX: (width - bounds.width * activeScale) / 2
+            readonly property real originY: (height - bounds.height * activeScale) / 2
 
             Repeater {
                 model: root.enabledMonitors
@@ -911,96 +702,27 @@ Item {
 
                     required property var modelData
                     readonly property bool isSelected: root.selectedMonitor?.name === modelData.name
-                    readonly property bool isDragging: root.draggingMonitor === modelData.name
                     readonly property bool isMirrored: !!(modelData.mirrorOf && modelData.mirrorOf !== "none")
-                    readonly property var pos: root.monitorDraftPos(modelData)
+                    readonly property real rawW: Math.round(root.logicalWidth(modelData) * previewCard.activeScale) - 2
+                    readonly property real rawH: Math.round(root.logicalHeight(modelData) * previewCard.activeScale) - 2
 
-                    readonly property real targetX: Math.round(previewCard.originX + (pos.x - previewCard.refMinX) * previewCard.activeScale) + 1
-                    readonly property real targetY: Math.round(previewCard.originY + (pos.y - previewCard.refMinY) * previewCard.activeScale) + 1
-
-                    x: targetX
-                    y: targetY
-                    z: isDragging ? 10 : (isSelected ? 5 : 1)
-                    width: Math.max(76, Math.round(root.logicalWidth(modelData) * previewCard.activeScale) - 2)
-                    height: Math.max(46, Math.round(root.logicalHeight(modelData) * previewCard.activeScale) - 2)
+                    x: Math.round(previewCard.originX + (modelData.x - previewCard.bounds.minX) * previewCard.activeScale) + 1
+                    y: Math.round(previewCard.originY + (modelData.y - previewCard.bounds.minY) * previewCard.activeScale) + 1
+                    z: isSelected ? 5 : 1
+                    width: Math.max(root.enabledMonitors.length > 2 ? 28 : 68, rawW)
+                    height: Math.max(32, rawH)
 
                     radius: Tokens.rounding.small
-                    color: isDragging ? Colours.palette.m3primary : (isSelected ? Colours.palette.m3primaryContainer : Colours.tPalette.m3surfaceContainerHighest)
-                    border.width: isDragging || isSelected ? 2 : 1
-                    border.color: isDragging || isSelected ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
+                    color: isSelected ? Colours.palette.m3primaryContainer : Colours.tPalette.m3surfaceContainerHighest
+                    border.width: isSelected ? 2 : 1
+                    border.color: isSelected ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
 
-                    Behavior on x {
-                        enabled: !monBox.isDragging
-                        Anim {
-                            type: Anim.FastSpatial
-                        }
-                    }
-
-                    Behavior on y {
-                        enabled: !monBox.isDragging
-                        Anim {
-                            type: Anim.FastSpatial
-                        }
-                    }
-
-                    MouseArea {
-                        id: boxMouse
-
-                        property real pressSceneX
-                        property real pressSceneY
-                        property real startLogicalX
-                        property real startLogicalY
-
-                        anchors.fill: parent
-                        preventStealing: true
-                        cursorShape: root.arrangeMode ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.PointingHandCursor
-
-                        onPressed: e => {
+                    StateLayer {
+                        radius: parent.radius
+                        color: monBox.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurface
+                        onClicked: {
                             root.selectedName = monBox.modelData.name;
                             root.modesExpanded = false;
-                            if (!root.arrangeMode)
-                                return;
-                            const pt = mapToItem(previewCard, e.x, e.y);
-                            pressSceneX = pt.x;
-                            pressSceneY = pt.y;
-                            startLogicalX = monBox.pos.x;
-                            startLogicalY = monBox.pos.y;
-                            root.draggingMonitor = monBox.modelData.name;
-                        }
-
-                        onPositionChanged: e => {
-                            if (!pressed || !root.arrangeMode || root.draggingMonitor !== monBox.modelData.name)
-                                return;
-                            const pt = mapToItem(previewCard, e.x, e.y);
-                            const clampedX = Math.max(6, Math.min(previewCard.width - 6, pt.x));
-                            const clampedY = Math.max(6, Math.min(previewCard.height - 6, pt.y));
-                            const dxLogical = (clampedX - pressSceneX) / Math.max(0.01, previewCard.activeScale);
-                            const dyLogical = (clampedY - pressSceneY) / Math.max(0.01, previewCard.activeScale);
-                            const snapped = root.snapMonitorPosition(
-                                monBox.modelData.name,
-                                startLogicalX + dxLogical,
-                                startLogicalY + dyLogical,
-                                false
-                            );
-                            root.updateDraftPosition(monBox.modelData.name, snapped.x, snapped.y);
-                        }
-
-                        onReleased: {
-                            if (!root.arrangeMode || root.draggingMonitor !== monBox.modelData.name)
-                                return;
-                            const snapped = root.snapMonitorPosition(
-                                monBox.modelData.name,
-                                monBox.pos.x,
-                                monBox.pos.y,
-                                true
-                            );
-                            root.updateDraftPosition(monBox.modelData.name, snapped.x, snapped.y);
-                            root.draggingMonitor = "";
-                        }
-
-                        onCanceled: {
-                            if (root.draggingMonitor === monBox.modelData.name)
-                                root.draggingMonitor = "";
                         }
                     }
 
@@ -1015,19 +737,18 @@ Item {
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
                             text: monBox.modelData.name
-                            color: monBox.isDragging ? Colours.palette.m3onPrimary : (monBox.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurface)
+                            color: monBox.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurface
                             font: Tokens.font.label.builders.medium.weight(Font.DemiBold).build()
                         }
 
                         StyledText {
+                            visible: monBox.width >= 66
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
-                            text: root.arrangeMode
-                                ? `${monBox.pos.x}, ${monBox.pos.y}`
-                                : (monBox.isMirrored ? "Mirrored" : `${monBox.modelData.width}×${monBox.modelData.height}`)
-                            color: monBox.isDragging ? Colours.palette.m3onPrimary : (monBox.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurfaceVariant)
+                            text: monBox.isMirrored ? "Mirrored" : `${monBox.modelData.width}×${monBox.modelData.height}`
+                            color: monBox.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurfaceVariant
                             font: Tokens.font.label.small
                         }
                     }
@@ -1035,37 +756,12 @@ Item {
             }
         }
 
-        // Arrange Mode Apply / Cancel Bar
-        RowLayout {
+        // Monitor selector pills (wraps into 2 columns for 3+ displays so 4-monitor desktops never cramp)
+        GridLayout {
             Layout.fillWidth: true
-            spacing: Tokens.spacing.small
-            visible: root.arrangeMode
-
-            IconTextButton {
-                Layout.fillWidth: true
-                icon: "check"
-                text: "Apply arrangement"
-                disabled: !root.hasArrangeChanges
-                inactiveColour: Colours.palette.m3primary
-                inactiveOnColour: Colours.palette.m3onPrimary
-                verticalPadding: Tokens.padding.extraSmall
-                onClicked: root.applyArrangeMode()
-            }
-
-            TextButton {
-                text: "Cancel"
-                inactiveColour: Colours.tPalette.m3surfaceContainerHigh
-                inactiveOnColour: Colours.palette.m3onSurface
-                verticalPadding: Tokens.padding.extraSmall
-                horizontalPadding: Tokens.padding.medium
-                onClicked: root.cancelArrangeMode()
-            }
-        }
-
-        // Monitor selector pills (includes disabled monitors so they can be re-enabled)
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Tokens.spacing.small
+            columns: root.monitors.length > 2 ? 2 : Math.max(1, root.monitors.length)
+            columnSpacing: Tokens.spacing.small
+            rowSpacing: Tokens.spacing.small
             visible: root.monitors.length > 1
 
             Repeater {
@@ -1090,7 +786,7 @@ Item {
             }
         }
 
-        // Quick Display Mode Presets (when 2+ monitors connected)
+        // Quick Display Mode Presets (adapts cleanly for Laptop multi-external vs Desktop Solo)
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Tokens.spacing.small
@@ -1102,33 +798,61 @@ Item {
                 font: Tokens.font.label.medium
             }
 
+            // Laptop mode row (supports 1, 2, or 3+ external displays)
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Tokens.spacing.small
+                visible: root.hasBuiltIn
 
                 PresetBtn {
                     icon: "view_column"
                     title: "Extend"
                     active: root.activeDisplayMode === "extend"
-                    onTriggered: root.applyDisplayMode("extend")
+                    onTriggered: root.applyLaptopMode("extend")
                 }
                 PresetBtn {
                     icon: "content_copy"
                     title: "Mirror"
                     active: root.activeDisplayMode === "mirror"
-                    onTriggered: root.applyDisplayMode("mirror")
+                    onTriggered: root.applyLaptopMode("mirror")
                 }
                 PresetBtn {
                     icon: "laptop"
                     title: "Laptop"
                     active: root.activeDisplayMode === "laptop"
-                    onTriggered: root.applyDisplayMode("laptop")
+                    onTriggered: root.applyLaptopMode("laptop")
                 }
                 PresetBtn {
                     icon: "monitor"
                     title: "External"
                     active: root.activeDisplayMode === "external"
-                    onTriggered: root.applyDisplayMode("external")
+                    onTriggered: root.applyLaptopMode("external")
+                }
+            }
+
+            // Desktop mode row (no built-in eDP: Solo selected / Enable all / Mirror)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.spacing.small
+                visible: !root.hasBuiltIn
+
+                PresetBtn {
+                    icon: "filter_1"
+                    title: "Solo"
+                    active: root.activeDisplayMode === "solo"
+                    onTriggered: root.applyDesktopMode("solo")
+                }
+                PresetBtn {
+                    icon: "view_column"
+                    title: "Enable all"
+                    active: root.activeDisplayMode === "all"
+                    onTriggered: root.applyDesktopMode("all")
+                }
+                PresetBtn {
+                    icon: "content_copy"
+                    title: "Mirror"
+                    active: root.activeDisplayMode === "mirror"
+                    onTriggered: root.applyDesktopMode("mirror")
                 }
             }
         }
@@ -1192,9 +916,7 @@ Item {
                     opacity: enabled ? 1.0 : 0.38
 
                     Behavior on opacity {
-                        Anim {
-                            type: Anim.DefaultEffects
-                        }
+                        Anim { type: Anim.DefaultEffects }
                     }
 
                     RowLayout {
@@ -1233,7 +955,6 @@ Item {
                         Layout.fillWidth: true
                         implicitHeight: 24
 
-                        // Filled left track
                         StyledRect {
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
@@ -1245,7 +966,6 @@ Item {
                             color: Colours.palette.m3primary
                         }
 
-                        // Handle pill
                         StyledRect {
                             id: brightnessHandle
 
@@ -1257,13 +977,10 @@ Item {
                             color: Colours.palette.m3primary
 
                             Behavior on height {
-                                Anim {
-                                    type: Anim.FastSpatial
-                                }
+                                Anim { type: Anim.FastSpatial }
                             }
                         }
 
-                        // Remaining right track
                         StyledRect {
                             anchors.left: brightnessHandle.right
                             anchors.leftMargin: brightnessSlider.handleGap
@@ -1277,7 +994,6 @@ Item {
                             visible: width > 2
                         }
 
-                        // Strict pointer interaction: only drags on handle/track inside bounds
                         MouseArea {
                             id: brightnessMouse
 
@@ -1295,19 +1011,15 @@ Item {
 
                             onPressed: e => {
                                 const onHandle = Math.abs(e.x - brightnessSlider.handleCenterX) <= 14;
-                                handleGrabbed = onHandle;
+                                handleGrabbed = true;
                                 root.draggingBrightness = true;
-                                if (!onHandle) {
-                                    // Direct click on track moves handle straight to cursor and grabs it
-                                    handleGrabbed = true;
+                                if (!onHandle)
                                     root.commitBrightness(posToBrightness(e.x), false);
-                                }
                             }
 
                             onPositionChanged: e => {
                                 if (!pressed || !handleGrabbed)
                                     return;
-                                // Stop updating if cursor leaves the slider bounds (tiny 8px horizontal margin so endpoints 1%/100% remain easy to hit)
                                 if (e.y < 0 || e.y > height || e.x < -8 || e.x > width + 8)
                                     return;
                                 root.commitBrightness(posToBrightness(e.x), false);
@@ -1344,9 +1056,7 @@ Item {
                     opacity: enabled ? 1.0 : 0.38
 
                     Behavior on opacity {
-                        Anim {
-                            type: Anim.DefaultEffects
-                        }
+                        Anim { type: Anim.DefaultEffects }
                     }
 
                     StyledText {
@@ -1392,7 +1102,6 @@ Item {
                         }
                     }
 
-                    // Expandable mode list
                     StyledRect {
                         Layout.fillWidth: true
                         visible: root.modesExpanded && !(root.selectedMonitor?.disabled ?? true)
@@ -1464,7 +1173,7 @@ Item {
                     }
                 }
 
-                // Scale Presets (Omarchy-style)
+                // Scale Presets
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Tokens.spacing.extraSmall
@@ -1472,9 +1181,7 @@ Item {
                     opacity: enabled ? 1.0 : 0.38
 
                     Behavior on opacity {
-                        Anim {
-                            type: Anim.DefaultEffects
-                        }
+                        Anim { type: Anim.DefaultEffects }
                     }
 
                     StyledText {
@@ -1506,7 +1213,7 @@ Item {
                     }
                 }
 
-                // Rotation Presets (monitor glyphs showing bottom bezel orientation)
+                // Orientation Presets (monitor glyphs showing bottom bezel orientation)
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Tokens.spacing.extraSmall
@@ -1514,9 +1221,7 @@ Item {
                     opacity: enabled ? 1.0 : 0.38
 
                     Behavior on opacity {
-                        Anim {
-                            type: Anim.DefaultEffects
-                        }
+                        Anim { type: Anim.DefaultEffects }
                     }
 
                     StyledText {
@@ -1551,13 +1256,11 @@ Item {
                                     onClicked: root.updateSelected({ transform: rotBtn.modelData.transform })
                                 }
 
-                                // Mini monitor silhouette with thick identifiable bottom bezel (chin)
                                 Item {
                                     anchors.centerIn: parent
                                     width: rotBtn.isPortrait ? 16 : 24
                                     height: rotBtn.isPortrait ? 24 : 16
 
-                                    // Outer screen frame
                                     StyledRect {
                                         anchors.fill: parent
                                         radius: 3
@@ -1566,7 +1269,6 @@ Item {
                                         border.color: rotBtn.fg
                                     }
 
-                                    // Thick solid bottom bezel ("chin") on the side where the monitor's bottom sits
                                     StyledRect {
                                         color: rotBtn.fg
                                         radius: 2

@@ -21,7 +21,7 @@
 | :--- | :--- | :--- |
 | **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with drag thresholds disabled | KDE Plasma 6 (Catppuccin Mocha) |
 | **Audio Switcher** | Built-in bar `AudioPopout` + custom `StatusIcons.qml` dynamic device glyphs (`earbuds`, `headphones`, `tv`, `speaker`, muted) via version-proof Quickshell overlay | Standard Plasma audio applet |
-| **Display Widget *(camael)*** | Native Material 3 bar `DisplayPopout.qml` (live spatial preview + click-and-drag **Arrange** mode with edge snapping, `Extend / Mirror / Laptop / External`, smooth backlight + DDC/CI brightness, resolution/Hz, scale presets, bezel-based orientation icons) + **Smart Bar Fallback** (`BarWrapper.qml`) + automatic per-topology EDID memory & unplug safety daemon (`display-profiles.py`) | Standard Plasma display settings |
+| **Display Widget** | Native Material 3 bar `DisplayPopout.qml` + floating **Arrange** overlay (`DisplayArrange.qml` with drag-and-snap spatial canvas for 2–4+ screens, `Align row`, bezel-based orientation markers), multi-external laptop (`Extend / Mirror / Laptop / External`) & desktop (`Solo / Enable all / Mirror`) modes, smooth backlight + DDC/CI brightness, resolution/Hz, scale presets, **Smart Bar Fallback** (`BarWrapper.qml`), and automatic per-topology EDID memory & unplug safety daemon (`display-profiles.py`) *(gated by `enableDisplayWidget`)* | Standard Plasma display settings |
 | **Agent Widget** | Bespoke Material 3 **Antigravity / Gemini** bar icon (circular 5h quota ring) + hover popout (`AntigravityPopout.qml`: Gemini 5h/weekly bars & reset countdowns, compact Claude/GPT row, ★ Favourites, expandable Recent Chats, `New agy` / `Continue` launchers) | — |
 | **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
@@ -45,7 +45,7 @@ This repo uses [`.chezmoi.toml.tmpl`](.chezmoi.toml.tmpl) and [`.chezmoiignore`]
   - **Laptop — `camael`** (`isLaptop = true`, MSI GE75 Raider 9SE): Hybrid Intel UHD 630 + RTX 2060 `AQ_DRM_DEVICES` resolver, `codium` editor, SteelSeries per-key RGB cycler (`msi-rgb-cycle`, `XF86Launch3` hardware button, live wallpaper preview hook), PipeWire/ALSA headphone mixer fix (`analog-output-headphones.conf`), extra aesthetics/zoom/theme menu binds, `eDP-1` primary SDDM.
   - **Other hosts** (`profile = "generic"`): Prompts once during `chezmoi init` (`generic` / `desktop` / `laptop`), defaulting safely to shared Caelestia + Omarchy configs without deploying hardware-specific monitor/RGB rules.
 - **Per-machine feature flags** in `~/.config/chezmoi/chezmoi.toml`:
-  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableMsiRgb`, `enableHyteY70`.
+  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableDisplayWidget`, `enableMsiRgb`, `enableHyteY70`.
 - **Version-proof Quickshell overlay**: [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) mirrors each machine's installed `/etc/xdg/quickshell/caelestia/` around tracked overrides (like `StatusIcons.qml`), so overlays survive `caelestia-shell` version differences and package upgrades cleanly.
 
 ### Common Sync Workflows
@@ -76,7 +76,7 @@ chezmoi git pull && chezmoi apply ~/.config/swappy ~/.config/caelestia/scripts
 
 ### Laptop (`camael` — MSI GE75 Raider 9SE)
 - **`eDP-1`** — `1920×1080` primary display on Intel UHD 630 + NVIDIA RTX 2060 Mobile secondary (`AQ_DRM_DEVICES` resolved from stable PCI paths in `hypr-user.lua` & `uwsm/env-hyprland`); Caelestia bar renders on `eDP-1` only and falls back automatically onto external displays in External-only mode (`BarWrapper.qml`)
-- **Display Widget & Automatic Topology Memory** — Native bar `DisplayPopout.qml` + `display-profiles.py watch` daemon remembering per-EDID display layouts automatically across plug/unplug & reboot, with a 0-active-display unplug safety net
+- **Display Widget & Automatic Topology Memory** — Native bar `DisplayPopout.qml` + floating `DisplayArrange.qml` spatial overlay + `display-profiles.py watch` daemon remembering per-EDID display layouts automatically across plug/unplug & reboot, with a 0-active-display unplug safety net
 - **SteelSeries Per-Key RGB Keyboard** — `msi-rgb-cycle` (wallpaper-synced + preset modes), `XF86Launch3` hardware button (`system/camael/etc/udev/`), live wallpaper preview patch (`msi-rgb-patch-caelestia` + pacman hook), and systemd user auto-sync units
 - **Headphone Audio Fix** — User-level PipeWire/ALSA mixer override (`~/.config/alsa-card-profile/mixer/paths/analog-output-headphones.conf`) keeping `[Element Speaker]` at `volume = zero`
 - **NVIDIA S3 Suspend / HDMI Resume Fix** — `system/camael/etc/modprobe.d/nvidia-suspend.conf` (`NVreg_UseKernelSuspendNotifiers=0`, `NVreg_PreserveVideoMemoryAllocations=1`, `NVreg_TemporaryFilePath=/var/tmp`) + `nvidia-{suspend,resume,hibernate,suspend-then-hibernate}.service` so external HDMI on the RTX 2060 Mobile survives S3 sleep cleanly
