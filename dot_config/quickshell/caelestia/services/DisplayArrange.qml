@@ -133,8 +133,8 @@ Singleton {
                     maxW = Math.max(maxW, w);
                     maxH = Math.max(maxH, h);
                 }
-                const spanW = Math.max(1, (maxX - minX) + maxW * 1.15);
-                const spanH = Math.max(1, (maxY - minY) + maxH * 1.35);
+                const spanW = Math.max(1, (maxX - minX) + maxW * 0.65);
+                const spanH = Math.max(1, (maxY - minY) + maxH * 0.65);
                 const canvasW = Math.max(400, canvas.width - 36);
                 const canvasH = Math.max(220, canvas.height - 36);
                 arrangeScale = Math.min(canvasW / spanW, canvasH / spanH);
@@ -599,6 +599,7 @@ Singleton {
                                 color: isDragging ? Colours.palette.m3primary : (isSelected ? Colours.palette.m3primaryContainer : Colours.tPalette.m3surfaceContainerHighest)
                                 border.width: isDragging || isSelected ? 2 : 1
                                 border.color: isDragging || isSelected ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
+                                clip: true
 
                                 Behavior on x {
                                     enabled: !monBox.isDragging
@@ -620,15 +621,12 @@ Singleton {
                                 // Subtle bezel chin indicator matching monitor orientation
                                 StyledRect {
                                     color: monBox.isDragging ? Colours.palette.m3onPrimary : Colours.palette.m3primary
-                                    opacity: 0.55
+                                    opacity: 0.65
                                     radius: 2
-                                    anchors.left: monBox.chinSide === "right" ? undefined : parent.left
-                                    anchors.right: monBox.chinSide === "left" ? undefined : parent.right
-                                    anchors.top: monBox.chinSide === "bottom" ? undefined : parent.top
-                                    anchors.bottom: monBox.chinSide === "top" ? undefined : parent.bottom
-                                    anchors.margins: 4
-                                    width: (monBox.chinSide === "left" || monBox.chinSide === "right") ? 4 : parent.width - 8
-                                    height: (monBox.chinSide === "left" || monBox.chinSide === "right") ? parent.height - 8 : 4
+                                    x: monBox.chinSide === "right" ? parent.width - 8 : 4
+                                    y: monBox.chinSide === "bottom" ? parent.height - 8 : 4
+                                    width: (monBox.chinSide === "left" || monBox.chinSide === "right") ? 4 : Math.max(4, parent.width - 8)
+                                    height: (monBox.chinSide === "left" || monBox.chinSide === "right") ? Math.max(4, parent.height - 8) : 4
                                 }
 
                                 MouseArea {
@@ -703,7 +701,7 @@ Singleton {
                                     }
 
                                     StyledText {
-                                        visible: monBox.width >= 68
+                                        visible: monBox.width >= 68 && monBox.height >= 54
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         width: parent.width
                                         horizontalAlignment: Text.AlignHCenter
@@ -716,7 +714,7 @@ Singleton {
                                     }
 
                                     StyledText {
-                                        visible: monBox.width >= 58
+                                        visible: monBox.width >= 58 && monBox.height >= 74
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         width: parent.width
                                         horizontalAlignment: Text.AlignHCenter
