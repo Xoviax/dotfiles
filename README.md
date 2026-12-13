@@ -76,6 +76,7 @@ chezmoi git pull && chezmoi apply ~/.config/swappy ~/.config/caelestia/scripts
 - **`eDP-1`** — `1920×1080` primary display on Intel UHD 630 + NVIDIA RTX 2060 Mobile secondary (`AQ_DRM_DEVICES` resolved from stable PCI paths in `hypr-user.lua` & `uwsm/env-hyprland`)
 - **SteelSeries Per-Key RGB Keyboard** — `msi-rgb-cycle` (wallpaper-synced + preset modes), `XF86Launch3` hardware button (`system/camael/etc/udev/`), live wallpaper preview patch (`msi-rgb-patch-caelestia` + pacman hook), and systemd user auto-sync units
 - **Headphone Audio Fix** — User-level PipeWire/ALSA mixer override (`~/.config/alsa-card-profile/mixer/paths/analog-output-headphones.conf`) keeping `[Element Speaker]` at `volume = zero`
+- **NVIDIA S3 Suspend / HDMI Resume Fix** — `system/camael/etc/modprobe.d/nvidia-suspend.conf` (`NVreg_UseKernelSuspendNotifiers=0`, `NVreg_PreserveVideoMemoryAllocations=1`, `NVreg_TemporaryFilePath=/var/tmp`) + `nvidia-{suspend,resume,hibernate,suspend-then-hibernate}.service` so external HDMI on the RTX 2060 Mobile survives S3 sleep cleanly
 
 ---
 
@@ -139,12 +140,15 @@ chezmoi apply
   systemctl --user daemon-reload
   systemctl --user enable --now caelestia-sddm-sync.path
   ```
-- **Laptop (`camael` — Wayland SDDM + MSI RGB udev/hwdb/pacman hook):**
+- **Laptop (`camael` — Wayland SDDM + MSI RGB udev/hwdb/pacman hook + NVIDIA S3 HDMI fix):**
   ```bash
   sudo ~/.local/share/chezmoi/system/camael/install-sddm.sh
+  sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/modprobe.d/nvidia-suspend.conf /etc/modprobe.d/nvidia-suspend.conf
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/rules.d/99-msi-rgb.rules /etc/udev/rules.d/99-msi-rgb.rules
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/hwdb.d/99-msi-steelseries.hwdb /etc/udev/hwdb.d/99-msi-steelseries.hwdb
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/pacman.d/hooks/99-msi-rgb-caelestia-preview.hook /etc/pacman.d/hooks/99-msi-rgb-caelestia-preview.hook
+  sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service nvidia-suspend-then-hibernate.service
+  sudo limine-mkinitcpio
   sudo systemd-hwdb update && sudo udevadm control --reload-rules && sudo udevadm trigger
   systemctl --user daemon-reload
   systemctl --user enable --now caelestia-sddm-sync.path msi-rgb-caelestia.path
