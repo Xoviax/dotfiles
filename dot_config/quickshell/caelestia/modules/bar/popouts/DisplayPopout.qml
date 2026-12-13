@@ -20,6 +20,7 @@ Item {
     property string selectedName: ""
     property bool modesExpanded: false
     property bool autoSaved: false
+    property list<string> deferredLuaCalls: []
     readonly property string profileScript: `${Quickshell.env("HOME")}/.config/caelestia/scripts/display-profiles.py`
     property bool arrangeMode: false
     property var draftPositions: ({})
@@ -196,18 +197,35 @@ Item {
             parts.push(`transform = ${spec.transform ?? 0}`);
             if (spec.mirror && spec.mirror !== "none")
                 parts.push(`mirror = "${spec.mirror}"`);
-            else
-                parts.push('mirror = ""');
             if (spec.vrr !== undefined)
                 parts.push(`vrr = ${spec.vrr ? 1 : 0}`);
         }
         return `hl.monitor({ ${parts.join(", ")} })`;
     }
 
-    function applyLuaBatch(luaCalls: list<string>): void {
+    function applyLuaBatch(luaCalls: list<string>, unmirrorOutputs: list<string>): void {
+        if (unmirrorOutputs && unmirrorOutputs.length > 0) {
+            // Workaround for Hyprland 0.57 bug: passing mirror="" fails to re-publish wl_output.
+            // Briefly disabling then re-enabling cleanly drops mirror and restores wl_output for Quickshell.
+            const disableCalls = unmirrorOutputs.map(name => `hl.monitor({ output = "${name}", disabled = true })`);
+            deferredLuaCalls = luaCalls;
+            applyProc.command = ["hyprctl", "eval", disableCalls.join("; ")];
+            applyProc.running = true;
+            return;
+        }
+        deferredLuaCalls = [];
         const code = luaCalls.join("; ");
         applyProc.command = ["hyprctl", "eval", code];
         applyProc.running = true;
+    }
+
+    function currentlyMirroredOutputs(targetNames: list<string>): list<string> {
+        const out = [];
+        for (const m of monitors) {
+            if (targetNames.includes(m.name) && m.mirrorOf && m.mirrorOf !== "none")
+                out.push(m.name);
+        }
+        return out;
     }
 
     function buildSpecForMonitor(m: var, overrides: var): var {
@@ -324,7 +342,7 @@ Item {
             }
         }
 
-        applyLuaBatch(calls);
+        applyLuaBatch(calls, (!spec.disabled && !isMirrored) ? currentlyMirroredOutputs([m.name]) : []);
     }
 
     function applyDisplayMode(preset: string): void {
@@ -339,22 +357,22 @@ Item {
             applyLuaBatch([
                 formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })),
                 formatMonitorLua(buildSpecForMonitor(s, { disabled: true }))
-            ]);
+            ], []);
         } else if (preset === "external") {
             applyLuaBatch([
                 formatMonitorLua(buildSpecForMonitor(s, { disabled: false, position: "0x0", mirror: "none" })),
                 formatMonitorLua(buildSpecForMonitor(p, { disabled: true }))
-            ]);
+            ], currentlyMirroredOutputs([s.name]));
         } else if (preset === "mirror") {
             applyLuaBatch([
                 formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })),
                 formatMonitorLua(buildSpecForMonitor(s, { disabled: false, position: "auto", mirror: p.name }))
-            ]);
+            ], []);
         } else if (preset === "extend") {
             applyLuaBatch([
                 formatMonitorLua(buildSpecForMonitor(p, { disabled: false, position: "0x0", mirror: "none" })),
                 formatMonitorLua(buildSpecForMonitor(s, { disabled: false, position: `${pW}x0`, mirror: "none" }))
-            ]);
+            ], currentlyMirroredOutputs([p.name, s.name]));
         }
     }
 
@@ -579,7 +597,7 @@ Item {
         draggingMonitor = "";
         hasArrangeChanges = false;
         draftPositions = ({});
-        applyLuaBatch(calls);
+        applyLuaBatch(calls, currentlyMirroredOutputs(list.map(m => m.name)));
         Toaster.toast("Arrangement applied", "Remembered automatically for this display setup", "open_with");
     }
 
@@ -716,6 +734,19 @@ Item {
     }
 
     Timer {
+        id: deferredApplyTimer
+        interval: 300
+        onTriggered: {
+            if (root.deferredLuaCalls.length > 0) {
+                const calls = root.deferredLuaCalls;
+                root.deferredLuaCalls = [];
+                applyProc.command = ["hyprctl", "eval", calls.join("; ")];
+                applyProc.running = true;
+            }
+        }
+    }
+
+    Timer {
         id: autoSaveTimer
         interval: 450
         onTriggered: {
@@ -727,6 +758,10 @@ Item {
     Process {
         id: applyProc
         onExited: {
+            if (root.deferredLuaCalls.length > 0) {
+                deferredApplyTimer.restart();
+                return;
+            }
             refreshTimer.restart();
             autoSaveTimer.restart();
         }

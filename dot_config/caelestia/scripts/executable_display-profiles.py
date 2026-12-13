@@ -173,8 +173,6 @@ def format_lua_monitor(output: str, spec: dict, id_to_name: dict[str, str]) -> s
         mirror_id = spec.get("mirror_id") or ""
         if mirror_id and mirror_id in id_to_name and id_to_name[mirror_id] != output:
             parts.append(f'mirror = "{id_to_name[mirror_id]}"')
-        else:
-            parts.append('mirror = ""')
         vrr = 1 if spec.get("vrr") else 0
         parts.append(f"vrr = {vrr}")
     return f'hl.monitor({{ {", ".join(parts)} }})'
@@ -342,7 +340,22 @@ def cmd_apply(silent: bool = False) -> int:
     if not calls:
         return 0
 
+    # Hyprland 0.57 workaround: un-mirroring via mirror="" fails to re-create wl_output.
+    # Briefly disable any monitor transitioning out of mirror before re-enabling it.
+    live_by_name = {m["name"]: m for m in monitors if m.get("name")}
+    unmirror_disable: list[str] = []
+    for spec in saved_list:
+        output = id_to_name.get(spec.get("id"))
+        if not output or spec.get("disabled") or spec.get("mirror_id"):
+            continue
+        live = live_by_name.get(output)
+        if live and str(live.get("mirrorOf") or "none") != "none":
+            unmirror_disable.append(f'hl.monitor({{ output = "{output}", disabled = true }})')
+
     mark_applying()
+    if unmirror_disable:
+        hyprctl_eval("; ".join(unmirror_disable))
+        time.sleep(0.35)
     ok = hyprctl_eval("; ".join(calls))
     if ok and not silent:
         active_names = [id_to_name[s["id"]] for s in enabled_in_profile]
@@ -361,8 +374,16 @@ def cmd_reset() -> int:
     save_store(store)
 
     mark_applying()
+    unmirror = [
+        f'hl.monitor({{ output = "{m["name"]}", disabled = true }})'
+        for m in monitors
+        if m.get("name") and str(m.get("mirrorOf") or "none") != "none"
+    ]
+    if unmirror:
+        hyprctl_eval("; ".join(unmirror))
+        time.sleep(0.35)
     calls = [
-        f'hl.monitor({{ output = "{m["name"]}", disabled = false, mode = "preferred", position = "auto", scale = 1, transform = 0, mirror = "" }})'
+        f'hl.monitor({{ output = "{m["name"]}", disabled = false, mode = "preferred", position = "auto", scale = 1, transform = 0 }})'
         for m in monitors
         if m.get("name")
     ]
