@@ -178,6 +178,22 @@ StyledRect {
                         }
                     }
                 }
+{{- if .isLaptop }}
+                DelegateChoice {
+                    roleValue: "display"
+                    delegate: EntryWrapper {
+                        margin: Tokens.spacing.extraSmall / 2
+
+                        MaterialIcon {
+                            animate: true
+                            text: Quickshell.screens.length > 1 ? "connected_tv" : "monitor"
+                            color: root.colour
+                            fontStyle: Tokens.font.icon.medium
+                            fill: 1
+                        }
+                    }
+                }
+{{- end }}
                 DelegateChoice {
                     roleValue: "microphone"
                     delegate: EntryWrapper {

@@ -33,9 +33,12 @@ system/**
 # Laptop-only configs (ignored on desktop)
 .config/alsa-card-profile/**
 .config/caelestia/scripts/aesthetic-toggles.sh
+.config/caelestia/scripts/display-profiles.py
 .config/caelestia/scripts/keybinds-menu.py
 .config/caelestia/scripts/theme-menu.py
 .config/gtk-4.0/settings-catppuccin.ini
+.config/quickshell/caelestia/modules/bar/BarWrapper.qml
+.config/quickshell/caelestia/modules/bar/popouts/DisplayPopout.qml
 .config/systemd/user/msi-rgb-*
 .config/uwsm/env-hyprland
 .local/bin/msi-rgb-*
@@ -58,5 +61,8 @@ system/**
 .config/caelestia/scripts/agy-widget-data.py
 .config/quickshell/caelestia/services/Antigravity.qml
 .config/quickshell/caelestia/modules/bar/popouts/AntigravityPopout.qml
+{{- end }}
+
+{{- if and (not .enableAgentWidget) (not .isLaptop) }}
 .config/quickshell/caelestia/modules/bar/popouts/Content.qml
 {{- end }}

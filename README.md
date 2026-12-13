@@ -21,6 +21,7 @@
 | :--- | :--- | :--- |
 | **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with drag thresholds disabled | KDE Plasma 6 (Catppuccin Mocha) |
 | **Audio Switcher** | Built-in bar `AudioPopout` + custom `StatusIcons.qml` dynamic device glyphs (`earbuds`, `headphones`, `tv`, `speaker`, muted) via version-proof Quickshell overlay | Standard Plasma audio applet |
+| **Display Widget *(camael)*** | Native Material 3 bar `DisplayPopout.qml` (live spatial preview + click-and-drag **Arrange** mode with edge snapping, `Extend / Mirror / Laptop / External`, smooth backlight + DDC/CI brightness, resolution/Hz, scale presets, bezel-based orientation icons) + **Smart Bar Fallback** (`BarWrapper.qml`) + automatic per-topology EDID memory & unplug safety daemon (`display-profiles.py`) | Standard Plasma display settings |
 | **Agent Widget** | Bespoke Material 3 **Antigravity / Gemini** bar icon (circular 5h quota ring) + hover popout (`AntigravityPopout.qml`: Gemini 5h/weekly bars & reset countdowns, compact Claude/GPT row, ★ Favourites, expandable Recent Chats, `New agy` / `Continue` launchers) | — |
 | **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
@@ -74,7 +75,8 @@ chezmoi git pull && chezmoi apply ~/.config/swappy ~/.config/caelestia/scripts
 - **`DP-1`** — HYTE Y70 Touch (`3840×1100 @ scale 2`, 270° portrait, Workspace `10`) · Automated 3-panel `tclock` + `weathr` + `btop` chassis monitor (`hyte_y70_display.sh`) with event-driven NVIDIA resume palette recovery (`kitty-wake-restore.sh`)
 
 ### Laptop (`camael` — MSI GE75 Raider 9SE)
-- **`eDP-1`** — `1920×1080` primary display on Intel UHD 630 + NVIDIA RTX 2060 Mobile secondary (`AQ_DRM_DEVICES` resolved from stable PCI paths in `hypr-user.lua` & `uwsm/env-hyprland`)
+- **`eDP-1`** — `1920×1080` primary display on Intel UHD 630 + NVIDIA RTX 2060 Mobile secondary (`AQ_DRM_DEVICES` resolved from stable PCI paths in `hypr-user.lua` & `uwsm/env-hyprland`); Caelestia bar renders on `eDP-1` only and falls back automatically onto external displays in External-only mode (`BarWrapper.qml`)
+- **Display Widget & Automatic Topology Memory** — Native bar `DisplayPopout.qml` + `display-profiles.py watch` daemon remembering per-EDID display layouts automatically across plug/unplug & reboot, with a 0-active-display unplug safety net
 - **SteelSeries Per-Key RGB Keyboard** — `msi-rgb-cycle` (wallpaper-synced + preset modes), `XF86Launch3` hardware button (`system/camael/etc/udev/`), live wallpaper preview patch (`msi-rgb-patch-caelestia` + pacman hook), and systemd user auto-sync units
 - **Headphone Audio Fix** — User-level PipeWire/ALSA mixer override (`~/.config/alsa-card-profile/mixer/paths/analog-output-headphones.conf`) keeping `[Element Speaker]` at `volume = zero`
 - **NVIDIA S3 Suspend / HDMI Resume Fix** — `system/camael/etc/modprobe.d/nvidia-suspend.conf` (`NVreg_UseKernelSuspendNotifiers=0`, `NVreg_PreserveVideoMemoryAllocations=1`, `NVreg_TemporaryFilePath=/var/tmp`) + `nvidia-{suspend,resume,hibernate,suspend-then-hibernate}.service` so external HDMI on the RTX 2060 Mobile survives S3 sleep cleanly

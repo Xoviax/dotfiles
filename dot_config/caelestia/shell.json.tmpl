@@ -6,6 +6,11 @@
             "HDMI-A-1",
             "DP-1"
         ],
+{{- else }}
+        "excludedScreens": [
+            "^HDMI-.*$",
+            "^DP-.*$"
+        ],
 {{- end }}
         "statusIcons": [
             {
@@ -16,6 +21,12 @@
                 "enabled": true,
                 "id": "audio"
             },
+{{- if .isLaptop }}
+            {
+                "enabled": true,
+                "id": "display"
+            },
+{{- end }}
             {
                 "enabled": false,
                 "id": "microphone"

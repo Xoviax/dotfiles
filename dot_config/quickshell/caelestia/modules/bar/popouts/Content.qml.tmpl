@@ -113,6 +113,16 @@ Item {
                 popouts: root.popouts
             }
         }
+{{- if .isLaptop }}
+
+        Popout {
+            name: "display"
+            sourceComponent: DisplayPopout {
+                popouts: root.popouts
+            }
+        }
+{{- end }}
+{{- if .enableAgentWidget }}
 
         Popout {
             name: "antigravity"
@@ -120,6 +130,7 @@ Item {
                 popouts: root.popouts
             }
         }
+{{- end }}
 
         Popout {
             name: "kblayout"

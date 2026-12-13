@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""
+Windows-style Automatic Display Topology Manager & Unplug Safety Net for Hyprland 0.57 (Lua).
+
+Fingerprints the exact set of physically connected monitors (enabled + disabled) by EDID
+(make / model / serial / description) from `hyprctl monitors all -j`, stores per-topology
+layouts in ~/.local/state/caelestia/display-profiles.json, and automatically restores them
+on startup and physical hotplug/unplug events via Hyprland's IPC socket2 (zero polling).
+
+Guarantees you never get trapped on a black screen: if unplugging an external display ever
+leaves 0 enabled outputs (e.g. unplugging HDMI while in External-only mode), the built-in
+eDP display (or first remaining connected display) is immediately re-enabled.
+
+Commands:
+  save             Save the current monitor layout under the active topology fingerprint
+  apply [--silent] Restore the saved layout for the active topology (or run safety check)
+  reset            Forget the saved layout for the active topology and restore auto defaults
+  status           Print current topology key and whether a saved profile exists
+  watch            Event-driven Hyprland socket2 daemon (single-instance via flock)
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "caelestia"
+PROFILES_PATH = STATE_DIR / "display-profiles.json"
+LOCK_PATH = Path("/tmp/caelestia-display-profiles-watch.lock")
+APPLYING_MARK = Path("/tmp/caelestia-display-profiles.applying")
+
+
+def hyprctl_json(*args: str) -> list[dict]:
+    try:
+        out = subprocess.check_output(["hyprctl", *args, "-j"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+        data = json.loads(out)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def hyprctl_eval(lua_code: str) -> bool:
+    if not lua_code.strip():
+        return True
+    try:
+        proc = subprocess.run(["hyprctl", "eval", lua_code], capture_output=True, text=True, timeout=5)
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def toast(title: str, message: str, icon: str = "monitor") -> None:
+    try:
+        subprocess.Popen(
+            ["caelestia", "shell", "toaster", "info", title, message, icon],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
+
+
+def base_monitor_id(m: dict) -> str:
+    make = (m.get("make") or "").strip()
+    model = (m.get("model") or "").strip()
+    serial = (m.get("serial") or "").strip()
+    desc = (m.get("description") or "").strip()
+    name = (m.get("name") or "").strip()
+
+    if serial:
+        return f"{make}|{model}|{serial}"
+    if desc:
+        return desc
+    if make or model:
+        return f"{make} {model}".strip()
+    return name
+
+
+def assign_monitor_ids(monitors: list[dict]) -> dict[str, str]:
+    """Return connector_name -> stable unique EDID id (disambiguating identical monitors if needed)."""
+    raw_ids = {m["name"]: base_monitor_id(m) for m in monitors if m.get("name")}
+    counts: dict[str, int] = {}
+    for mid in raw_ids.values():
+        counts[mid] = counts.get(mid, 0) + 1
+
+    result: dict[str, str] = {}
+    for name, mid in raw_ids.items():
+        result[name] = f"{mid}#{name}" if counts[mid] > 1 else mid
+    return result
+
+
+def topology_key(monitors: list[dict]) -> str:
+    ids = assign_monitor_ids(monitors)
+    return " + ".join(sorted(ids.values()))
+
+
+def load_store() -> dict:
+    try:
+        data = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("profiles"), dict):
+            return data
+    except Exception:
+        pass
+    return {"version": 1, "profiles": {}}
+
+
+def save_store(store: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".display-profiles.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(store, f, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, PROFILES_PATH)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def monitor_to_spec(m: dict, id_map: dict[str, str], num_to_name: dict[str, str]) -> dict:
+    w = int(m.get("width") or 0)
+    h = int(m.get("height") or 0)
+    hz = float(m.get("refreshRate") or 60.0)
+    mode = f"{w}x{h}@{hz:.2f}" if (w > 0 and h > 0) else "preferred"
+    mirror_of = str(m.get("mirrorOf") or "none").strip()
+    mirror_name = num_to_name.get(mirror_of, mirror_of)
+    mirror_id = id_map.get(mirror_name, "") if (mirror_of and mirror_of != "none") else ""
+    return {
+        "id": id_map[m["name"]],
+        "name": m["name"],
+        "disabled": bool(m.get("disabled", False)),
+        "mode": mode,
+        "width": w,
+        "height": h,
+        "refreshRate": round(hz, 2),
+        "x": int(m.get("x") or 0),
+        "y": int(m.get("y") or 0),
+        "scale": round(float(m.get("scale") or 1.0), 4),
+        "transform": int(m.get("transform") or 0),
+        "mirror_id": mirror_id,
+        "vrr": bool(m.get("vrr", False)),
+    }
+
+
+def format_lua_monitor(output: str, spec: dict, id_to_name: dict[str, str]) -> str:
+    parts = [f'output = "{output}"']
+    if spec.get("disabled"):
+        parts.append("disabled = true")
+    else:
+        parts.append("disabled = false")
+        mode = spec.get("mode") or "preferred"
+        parts.append(f'mode = "{mode}"')
+        x = int(spec.get("x", 0))
+        y = int(spec.get("y", 0))
+        parts.append(f'position = "{x}x{y}"')
+        scale = spec.get("scale", 1)
+        parts.append(f"scale = {scale}")
+        transform = int(spec.get("transform", 0))
+        parts.append(f"transform = {transform}")
+        mirror_id = spec.get("mirror_id") or ""
+        if mirror_id and mirror_id in id_to_name and id_to_name[mirror_id] != output:
+            parts.append(f'mirror = "{id_to_name[mirror_id]}"')
+        else:
+            parts.append('mirror = ""')
+        vrr = 1 if spec.get("vrr") else 0
+        parts.append(f"vrr = {vrr}")
+    return f'hl.monitor({{ {", ".join(parts)} }})'
+
+
+def state_matches_profile(monitors: list[dict], profile_monitors: list[dict], id_map: dict[str, str]) -> bool:
+    num_to_name = {str(m["id"]): m["name"] for m in monitors if "id" in m and m.get("name")}
+    live_by_id = {id_map[m["name"]]: monitor_to_spec(m, id_map, num_to_name) for m in monitors if m.get("name") in id_map}
+    for saved in profile_monitors:
+        sid = saved.get("id")
+        live = live_by_id.get(sid)
+        if not live:
+            return False
+        if bool(live["disabled"]) != bool(saved.get("disabled", False)):
+            return False
+        if saved.get("disabled"):
+            continue
+        if (
+            live["width"] != int(saved.get("width", live["width"]))
+            or live["height"] != int(saved.get("height", live["height"]))
+            or abs(round(live["refreshRate"]) - round(float(saved.get("refreshRate", live["refreshRate"])))) > 1
+            or live["x"] != int(saved.get("x", live["x"]))
+            or live["y"] != int(saved.get("y", live["y"]))
+            or abs(live["scale"] - float(saved.get("scale", 1.0))) > 0.02
+            or live["transform"] != int(saved.get("transform", 0))
+            or (live.get("mirror_id") or "") != (saved.get("mirror_id") or "")
+        ):
+            return False
+    return True
+
+
+def mark_applying() -> None:
+    try:
+        APPLYING_MARK.write_text(str(time.monotonic()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def recently_applied(window_s: float = 1.5) -> bool:
+    try:
+        ts = float(APPLYING_MARK.read_text(encoding="utf-8").strip())
+        return (time.monotonic() - ts) < window_s
+    except Exception:
+        return False
+
+
+def ensure_at_least_one_enabled(monitors: list[dict], silent: bool = False) -> bool:
+    """Safety net: if 0 monitors are active, immediately re-enable built-in eDP or first connected monitor."""
+    if not monitors:
+        return False
+    if any(not m.get("disabled", False) for m in monitors):
+        return False
+
+    target = next((m for m in monitors if (m.get("name") or "").startswith("eDP")), monitors[0])
+    name = target["name"]
+    mark_applying()
+    ok = hyprctl_eval(f'hl.monitor({{ output = "{name}", disabled = false, mode = "preferred", position = "0x0", scale = 1, transform = 0 }})')
+    if ok and not silent:
+        toast("Display restored", f"Re-enabled {name} after disconnect", "monitor")
+    return ok
+
+
+def cmd_save() -> int:
+    monitors = hyprctl_json("monitors", "all")
+    if not monitors:
+        return 1
+    if not any(not m.get("disabled", False) for m in monitors):
+        # Never persist a 0-active-monitor state
+        return 1
+
+    id_map = assign_monitor_ids(monitors)
+    num_to_name = {str(m["id"]): m["name"] for m in monitors if "id" in m and m.get("name")}
+    key = topology_key(monitors)
+    store = load_store()
+    store["profiles"][key] = {
+        "updated": int(time.time()),
+        "monitors": [monitor_to_spec(m, id_map, num_to_name) for m in monitors if m.get("name") in id_map],
+    }
+    save_store(store)
+    return 0
+
+
+def logical_size(spec: dict) -> tuple[int, int]:
+    w = int(spec.get("width") or 1920)
+    h = int(spec.get("height") or 1080)
+    scale = max(0.25, float(spec.get("scale") or 1.0))
+    transform = int(spec.get("transform") or 0)
+    if transform % 2 == 1:
+        w, h = h, w
+    return max(1, round(w / scale)), max(1, round(h / scale))
+
+
+def sanitize_non_mirror_overlaps(saved_list: list[dict]) -> list[dict]:
+    """If any enabled non-mirrored monitors in a profile overlap, reflow them side-by-side cleanly."""
+    active = [s for s in saved_list if not s.get("disabled", False) and not s.get("mirror_id")]
+    overlaps = False
+    for i in range(len(active)):
+        ax, ay = int(active[i].get("x", 0)), int(active[i].get("y", 0))
+        aw, ah = logical_size(active[i])
+        for j in range(i + 1, len(active)):
+            bx, by = int(active[j].get("x", 0)), int(active[j].get("y", 0))
+            bw, bh = logical_size(active[j])
+            if ax < bx + bw - 1 and ax + aw > bx + 1 and ay < by + bh - 1 and ay + ah > by + 1:
+                overlaps = True
+                break
+        if overlaps:
+            break
+
+    if not overlaps:
+        return saved_list
+
+    cursor_x = 0
+    reflowed: list[dict] = []
+    for s in saved_list:
+        copy = dict(s)
+        if not copy.get("disabled", False) and not copy.get("mirror_id"):
+            w, _ = logical_size(copy)
+            copy["x"] = cursor_x
+            copy["y"] = 0
+            cursor_x += w
+        reflowed.append(copy)
+    return reflowed
+
+
+def cmd_apply(silent: bool = False) -> int:
+    monitors = hyprctl_json("monitors", "all")
+    if not monitors:
+        return 0
+
+    id_map = assign_monitor_ids(monitors)
+    id_to_name = {v: k for k, v in id_map.items()}
+    key = topology_key(monitors)
+    store = load_store()
+    profile = store.get("profiles", {}).get(key)
+
+    if not profile or not isinstance(profile.get("monitors"), list):
+        ensure_at_least_one_enabled(monitors, silent=silent)
+        return 0
+
+    saved_list = sanitize_non_mirror_overlaps(profile["monitors"])
+    # Safety check: refuse to apply a profile that disables every connected monitor
+    enabled_in_profile = [s for s in saved_list if not s.get("disabled", False) and s.get("id") in id_to_name]
+    if not enabled_in_profile:
+        ensure_at_least_one_enabled(monitors, silent=silent)
+        return 0
+
+    if state_matches_profile(monitors, saved_list, id_map):
+        return 0
+
+    # Enable target monitors FIRST, disable others SECOND (never drop to 0 active outputs mid-switch)
+    enable_calls: list[str] = []
+    disable_calls: list[str] = []
+    for spec in saved_list:
+        sid = spec.get("id")
+        output = id_to_name.get(sid)
+        if not output:
+            continue
+        call = format_lua_monitor(output, spec, id_to_name)
+        if spec.get("disabled"):
+            disable_calls.append(call)
+        else:
+            enable_calls.append(call)
+
+    calls = enable_calls + disable_calls
+    if not calls:
+        return 0
+
+    mark_applying()
+    ok = hyprctl_eval("; ".join(calls))
+    if ok and not silent:
+        active_names = [id_to_name[s["id"]] for s in enabled_in_profile]
+        toast("Display profile restored", f"Active: {', '.join(active_names)}", "monitor")
+    return 0 if ok else 1
+
+
+def cmd_reset() -> int:
+    monitors = hyprctl_json("monitors", "all")
+    if not monitors:
+        return 1
+
+    key = topology_key(monitors)
+    store = load_store()
+    store.get("profiles", {}).pop(key, None)
+    save_store(store)
+
+    mark_applying()
+    calls = [
+        f'hl.monitor({{ output = "{m["name"]}", disabled = false, mode = "preferred", position = "auto", scale = 1, transform = 0, mirror = "" }})'
+        for m in monitors
+        if m.get("name")
+    ]
+    if calls:
+        hyprctl_eval("; ".join(calls))
+    toast("Display layout reset", "Cleared saved setup for these displays", "restart_alt")
+    return 0
+
+
+def cmd_status() -> int:
+    monitors = hyprctl_json("monitors", "all")
+    key = topology_key(monitors)
+    store = load_store()
+    has_profile = key in store.get("profiles", {})
+    print(json.dumps({
+        "topology": key,
+        "hasProfile": has_profile,
+        "profileCount": len(store.get("profiles", {})),
+    }))
+    return 0
+
+
+def hypr_socket2_path() -> Path | None:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    if not sig:
+        hypr_dir = Path(runtime) / "hypr"
+        if hypr_dir.is_dir():
+            candidates = sorted(hypr_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+            for c in candidates:
+                sock = c / ".socket2.sock"
+                if sock.exists():
+                    return sock
+        return None
+    sock = Path(runtime) / "hypr" / sig / ".socket2.sock"
+    return sock if sock.exists() else None
+
+
+def cmd_watch() -> int:
+    lock_file = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+
+    # Brief settle on login before restoring saved topology
+    time.sleep(1.0)
+    initial_monitors = hyprctl_json("monitors", "all")
+    last_key = topology_key(initial_monitors)
+    cmd_apply(silent=True)
+
+    debounce_until: float | None = None
+
+    while True:
+        sock_path = hypr_socket2_path()
+        if not sock_path:
+            time.sleep(2.0)
+            continue
+
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.connect(str(sock_path))
+            sock.setblocking(False)
+            buf = ""
+
+            while True:
+                timeout = max(0.05, debounce_until - time.monotonic()) if debounce_until is not None else 5.0
+                rlist, _, _ = select.select([sock], [], [], timeout)
+
+                if rlist:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk.decode("utf-8", errors="ignore")
+                    while "\n" in buf:
+                        line, buf = buf.split("\n", 1)
+                        if line.startswith(("monitoradded>>", "monitoraddedv2>>", "monitorremoved>>", "monitorremovedv2>>")):
+                            debounce_until = time.monotonic() + 0.65
+
+                if debounce_until is not None and time.monotonic() >= debounce_until:
+                    debounce_until = None
+                    if recently_applied():
+                        # Refresh tracked key after our own apply without re-triggering
+                        last_key = topology_key(hyprctl_json("monitors", "all"))
+                        continue
+
+                    current_monitors = hyprctl_json("monitors", "all")
+                    if not current_monitors:
+                        continue
+                    new_key = topology_key(current_monitors)
+                    if new_key != last_key:
+                        # Physical display topology changed (plug or unplug)
+                        last_key = new_key
+                        cmd_apply(silent=False)
+                    else:
+                        # Same physical monitors (e.g. user toggled in widget): only enforce 0-active safety net
+                        ensure_at_least_one_enabled(current_monitors, silent=False)
+        except OSError:
+            time.sleep(2.0)
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: display-profiles.py <save|apply|reset|status|watch> [--silent]", file=sys.stderr)
+        return 2
+
+    cmd = sys.argv[1]
+    silent = "--silent" in sys.argv[2:]
+
+    if cmd == "save":
+        return cmd_save()
+    if cmd == "apply":
+        return cmd_apply(silent=silent)
+    if cmd == "reset":
+        return cmd_reset()
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "watch":
+        return cmd_watch()
+
+    print(f"Unknown command: {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
