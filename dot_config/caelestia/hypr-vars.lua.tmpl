@@ -19,6 +19,11 @@ return {
     cursorTheme                = "breeze_cursors",
     cursorSize                 = 24,
 
+{{- if .isDesktop }}
+    -- Volume (2% per keyboard knob detent on desktop instead of Caelestia's 10% default)
+    volumeStep                 = 2,
+{{- end }}
+
     ------------------
     ---- KEYBINDS ----
     ------------------
