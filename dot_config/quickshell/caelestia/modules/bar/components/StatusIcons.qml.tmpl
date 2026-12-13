@@ -2,6 +2,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+{{- if .enableAgentWidget }}
+import QtQuick.Shapes
+{{- end }}
 import Quickshell
 import Caelestia.Config
 import qs.components
@@ -74,6 +77,73 @@ StyledRect {
         anchors.bottomMargin: Tokens.padding.medium
 
         spacing: 0
+
+{{- if .enableAgentWidget }}
+        // Bespoke Antigravity / Gemini Agent indicator with subtle circular 5h quota ring
+        Item {
+            id: agyEntry
+
+            readonly property string name: "antigravity"
+            readonly property real frac: Antigravity.gemini5h >= 0 ? Math.max(0, Math.min(1, Antigravity.gemini5h)) : 1.0
+            readonly property color ringColour: Antigravity.gemini5h >= 0 ? Antigravity.quotaColour(Antigravity.gemini5h) : root.colour
+
+            visible: Antigravity.available
+            Layout.alignment: Qt.AlignHCenter
+            Layout.bottomMargin: visible && root.firstPresent !== -1 ? Math.round(root.spacing) : 0
+
+            implicitWidth: 26
+            implicitHeight: 26
+
+            // Circular Gemini 5h remaining quota ring
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+
+                // Track ring
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: Qt.alpha(Colours.palette.m3outlineVariant, 0.35)
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+
+                    PathAngleArc {
+                        centerX: 13
+                        centerY: 13
+                        radiusX: 11
+                        radiusY: 11
+                        startAngle: -90
+                        sweepAngle: 360
+                    }
+                }
+
+                // Active quota arc
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: agyEntry.ringColour
+                    strokeWidth: 2
+                    capStyle: ShapePath.RoundCap
+
+                    PathAngleArc {
+                        centerX: 13
+                        centerY: 13
+                        radiusX: 11
+                        radiusY: 11
+                        startAngle: -90
+                        sweepAngle: Math.max(8, agyEntry.frac * 360)
+                    }
+                }
+            }
+
+            MaterialIcon {
+                anchors.centerIn: parent
+                animate: true
+                text: "auto_awesome"
+                color: Antigravity.gemini5h >= 0 && Antigravity.gemini5h <= 0.30 ? agyEntry.ringColour : root.colour
+                fontStyle: Tokens.font.icon.small
+                fill: 1
+            }
+        }
+{{- end }}
 
         Repeater {
             model: ScriptModel {

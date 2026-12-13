@@ -2,7 +2,7 @@
 
 # ❄️ Xoviax's Dotfiles
 
-*A unified multi-host **Caelestia Shell** + **Hyprland 0.57 (Native Lua)** setup on **CachyOS**, managed with **Chezmoi** across both **`sandalphon` (4-monitor + HYTE Y70 Touch desktop)** and **`camael` (MSI GE75 Raider 9SE laptop)** — featuring **Omarchy keybinds**, live **Material 3 wallpaper theming**, a dynamic **audio output switcher**, **auto-hide / Dynamic Island workspace notches**, **PIA VPN integration**, a custom **Wayland Caelestia SDDM** login screen, and an isolated **Catppuccin Mocha KDE Plasma** backup session.*
+*A unified multi-host **Caelestia Shell** + **Hyprland 0.57 (Native Lua)** setup on **CachyOS**, managed with **Chezmoi** across both **`sandalphon` (4-monitor + HYTE Y70 Touch desktop)** and **`camael` (MSI GE75 Raider 9SE laptop)** — featuring **Omarchy keybinds**, live **Material 3 wallpaper theming**, a bespoke **Antigravity / Gemini Agent bar widget**, a dynamic **audio output switcher**, **auto-hide / Dynamic Island workspace notches**, **PIA VPN integration**, a custom **Wayland Caelestia SDDM** login screen, and an isolated **Catppuccin Mocha KDE Plasma** backup session.*
 
 [![OS](https://img.shields.io/badge/OS-CachyOS%20%2F%20Arch%20Linux-blue?style=for-the-badge&logo=arch-linux)](https://cachyos.org)
 [![WM](https://img.shields.io/badge/WM-Hyprland%200.57%20Lua-00b4d8?style=for-the-badge&logo=wayland)](https://hyprland.org)
@@ -21,6 +21,7 @@
 | :--- | :--- | :--- |
 | **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with drag thresholds disabled | KDE Plasma 6 (Catppuccin Mocha) |
 | **Audio Switcher** | Built-in bar `AudioPopout` + custom `StatusIcons.qml` dynamic device glyphs (`earbuds`, `headphones`, `tv`, `speaker`, muted) via version-proof Quickshell overlay | Standard Plasma audio applet |
+| **Agent Widget** | Bespoke Material 3 **Antigravity / Gemini** bar icon (circular 5h quota ring) + hover popout (`AntigravityPopout.qml`: Gemini 5h/weekly bars & reset countdowns, compact Claude/GPT row, ★ Favourites, expandable Recent Chats, `New agy` / `Continue` launchers) | — |
 | **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
 | **Terminal** | Kitty (`launch-kitty.sh` + live `sequences.txt` + Caelestia ASCII `fastfetch` + NVIDIA wake palette restore on `sandalphon`) | Kitty (`mocha.conf`) |
@@ -43,7 +44,7 @@ This repo uses [`.chezmoi.toml.tmpl`](.chezmoi.toml.tmpl) and [`.chezmoiignore`]
   - **Laptop — `camael`** (`isLaptop = true`, MSI GE75 Raider 9SE): Hybrid Intel UHD 630 + RTX 2060 `AQ_DRM_DEVICES` resolver, `codium` editor, SteelSeries per-key RGB cycler (`msi-rgb-cycle`, `XF86Launch3` hardware button, live wallpaper preview hook), PipeWire/ALSA headphone mixer fix (`analog-output-headphones.conf`), extra aesthetics/zoom/theme menu binds, `eDP-1` primary SDDM.
   - **Other hosts** (`profile = "generic"`): Prompts once during `chezmoi init` (`generic` / `desktop` / `laptop`), defaulting safely to shared Caelestia + Omarchy configs without deploying hardware-specific monitor/RGB rules.
 - **Per-machine feature flags** in `~/.config/chezmoi/chezmoi.toml`:
-  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableMsiRgb`, `enableHyteY70`.
+  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableMsiRgb`, `enableHyteY70`.
 - **Version-proof Quickshell overlay**: [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) mirrors each machine's installed `/etc/xdg/quickshell/caelestia/` around tracked overrides (like `StatusIcons.qml`), so overlays survive `caelestia-shell` version differences and package upgrades cleanly.
 
 ### Common Sync Workflows

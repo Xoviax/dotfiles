@@ -53,3 +53,10 @@ system/**
 {{- if not .enablePiaVpn }}
 .config/caelestia/scripts/pia-vpn.sh
 {{- end }}
+
+{{- if not .enableAgentWidget }}
+.config/caelestia/scripts/agy-widget-data.py
+.config/quickshell/caelestia/services/Antigravity.qml
+.config/quickshell/caelestia/modules/bar/popouts/AntigravityPopout.qml
+.config/quickshell/caelestia/modules/bar/popouts/Content.qml
+{{- end }}
