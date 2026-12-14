@@ -172,6 +172,19 @@ hl.window_rule({
 })
 {{- end }}
 
+{{- if .enableWaywallen }}
+------------------
+---- WAYWALLEN ---
+------------------
+hl.window_rule({
+    name   = "waywallen-float",
+    match  = { class = "^(org\\.waywallen\\.waywallen|waywallen-ui)$" },
+    float  = true,
+    size   = "{{ if .isDesktop }}1440 860{{ else }}1280 760{{ end }}",
+    center = true,
+})
+{{- end }}
+
 hl.on("hyprland.start", function()
     -- Enable Caelestia dynamic GTK4 theme (Nautilus) for this Hyprland session
     hl.exec_cmd("~/.config/caelestia/scripts/switch-gtk4-theme.sh caelestia")
