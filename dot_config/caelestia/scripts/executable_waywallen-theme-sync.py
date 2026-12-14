@@ -641,28 +641,53 @@ def open_ui() -> None:
 
 
 def backfill_dates() -> int:
-    """Backfill Waywallen item.added_at from Steam Workshop appworkshop_431960.acf timeupdated."""
+    """Backfill Waywallen item.added_at, item.file_mtime_ns, and resource file mtime
+    from Steam Workshop appworkshop_431960.acf timeupdated so Waywallen's
+    'Last Modified' sort orders wallpapers chronologically instead of by bulk download order."""
     acf = Path.home() / ".local/share/Steam/steamapps/workshop/appworkshop_431960.acf"
     if not acf.is_file() or not DB_FILE.is_file():
         log("Steam Workshop ACF or Waywallen DB not found; nothing to backfill.")
         return 1
     text = acf.read_text(encoding="utf-8", errors="ignore")
     m_block = re.search(r'"WorkshopItemsInstalled"\s*\{(.*?)\n\t\}', text, re.S)
-    times: dict[str, int] = {}
+    times_sec: dict[str, int] = {}
     if m_block:
         for wid, body in re.findall(r'"(\d+)"\s*\{([^}]*)\}', m_block.group(1)):
             mt = re.search(r'"timeupdated"\s+"(\d+)"', body)
             if mt and int(mt.group(1)) > 0:
-                times[wid] = int(mt.group(1)) * 1000
+                times_sec[wid] = int(mt.group(1))
     conn = sqlite3.connect(DB_FILE, timeout=5.0)
     cur = conn.cursor()
+    rows = cur.execute(
+        """
+        SELECT i.id, i.external_id, i.path, l.path
+        FROM item i
+        LEFT JOIN library l ON i.library_id = l.id
+        WHERE i.external_id IS NOT NULL AND i.external_id != ''
+        """
+    ).fetchall()
     updated = 0
-    for wid, ts_ms in times.items():
-        cur.execute("UPDATE item SET added_at = ? WHERE external_id = ?", (ts_ms, wid))
+    for item_id, wid, rel_path, lib_path in rows:
+        ts = times_sec.get(str(wid))
+        if not ts:
+            continue
+        cur.execute(
+            "UPDATE item SET added_at = ?, file_mtime_ns = ? WHERE id = ?",
+            (ts * 1000, ts * 1_000_000_000, item_id),
+        )
         updated += cur.rowcount
+        if rel_path:
+            p = Path(rel_path)
+            if not p.is_absolute() and lib_path:
+                p = Path(lib_path) / p
+            if p.exists():
+                try:
+                    os.utime(p, (ts, ts))
+                except OSError:
+                    pass
     conn.commit()
     conn.close()
-    log(f"Backfilled added_at timestamps for {updated} Workshop items.")
+    log(f"Backfilled added_at + file_mtime_ns + file mtime for {updated} Workshop items.")
     return 0
 
 
