@@ -104,6 +104,11 @@ if intel and nvidia then
     hl.env("AQ_DRM_DEVICES", intel .. ":" .. nvidia)
 end
 hl.env("TERMINAL", "kitty")
+
+-- Re-apply saved display arrangement & dynamic workspace split atomically during Hyprland
+-- config reloads (variant/scheme/wallpaper changes, hyprctl reload) so custom monitor
+-- positions/rotations never reset to hyprland.lua's `position = "auto"` default.
+pcall(dofile, os.getenv("HOME") .. "/.local/state/caelestia/display-layout.lua")
 {{- end }}
 
 ------------------
