@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sync active Caelestia wallpaper, Material 3 Colors.qml, and ~/.face avatar into /var/lib/caelestia-sddm,
+# Sync active Caelestia/Waywallen wallpaper (live video, extracted scene, static image, or solid fallback),
+# Material 3 Colors.qml, Media.qml, and ~/.face avatar into /var/lib/caelestia-sddm,
 # and refresh dynamic Material 3 Nautilus folder icons + GTK4 symlink under Hyprland.
 # Invoked automatically by caelestia-cli postHook AND caelestia-sddm-sync.path (zero sudo needed).
 
@@ -7,6 +8,95 @@ set -euo pipefail
 
 DEST="/var/lib/caelestia-sddm"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia"
+LIVE_CARD="$HOME/Pictures/Wallpapers/Waywallen Live.jpg"
+SDDM_META="$STATE/waywallen-sddm.json"
+
+write_media_qml() {
+    local mtype="$1"
+    local vfile="$2"
+    local ifile="$3"
+    local tmp_m="$DEST/.Media.qml.tmp"
+    cat > "$tmp_m" <<EOF
+import QtQuick
+
+QtObject {
+    readonly property string mediaType: "$mtype"
+    readonly property string videoFile: "$vfile"
+    readonly property string imageFile: "$ifile"
+}
+EOF
+    chmod 644 "$tmp_m"
+    mv -f "$tmp_m" "$DEST/Media.qml"
+}
+
+clear_sddm_videos() {
+    rm -f "$DEST"/wallpaper.mp4 "$DEST"/wallpaper.webm "$DEST"/wallpaper.mkv "$DEST"/wallpaper.mov "$DEST"/wallpaper.avi "$DEST"/wallpaper.video
+}
+
+# Copy video into $DEST via instant 0-byte Btrfs reflink when possible;
+# on non-reflink filesystems, cap at 300MB so switching stays fast.
+sync_video_file() {
+    local src="$1"
+    local ext="${src##*.}"
+    ext="${ext,,}"
+    case "$ext" in
+        mp4|webm|mkv|mov|avi) ;;
+        *) ext="mp4" ;;
+    esac
+    local target_name="wallpaper.$ext"
+    local tmp_v="$DEST/.$target_name.tmp"
+    rm -f "$tmp_v"
+
+    if cp --reflink=always -f "$src" "$tmp_v" 2>/dev/null; then
+        chmod 644 "$tmp_v"
+        clear_sddm_videos
+        mv -f "$tmp_v" "$DEST/$target_name"
+        echo "$target_name"
+        return 0
+    fi
+
+    local size_bytes
+    size_bytes="$(stat -c '%s' "$src" 2>/dev/null || echo 0)"
+    if [[ "$size_bytes" -gt 0 && "$size_bytes" -le 314572800 ]]; then
+        if cp -f "$src" "$tmp_v"; then
+            chmod 644 "$tmp_v"
+            clear_sddm_videos
+            mv -f "$tmp_v" "$DEST/$target_name"
+            echo "$target_name"
+            return 0
+        fi
+    fi
+
+    rm -f "$tmp_v"
+    return 1
+}
+
+sync_image_file() {
+    local src="$1"
+    local ext="${src##*.}"
+    ext="${ext,,}"
+    local tmp_w="$DEST/.wallpaper.tmp"
+    rm -f "$tmp_w"
+    case "$ext" in
+        mp4|mkv|webm|mov|avi|gif)
+            if command -v ffmpeg >/dev/null 2>&1; then
+                ffmpeg -y -v error -ss 1 -i "$src" -frames:v 1 -f image2 "$tmp_w" 2>/dev/null \
+                    || ffmpeg -y -v error -i "$src" -frames:v 1 -f image2 "$tmp_w" 2>/dev/null \
+                    || true
+            fi
+            ;;
+        *)
+            cp --reflink=auto -f "$src" "$tmp_w"
+            ;;
+    esac
+    if [[ -s "$tmp_w" ]]; then
+        chmod 644 "$tmp_w"
+        mv -f "$tmp_w" "$DEST/wallpaper"
+        return 0
+    fi
+    rm -f "$tmp_w"
+    return 1
+}
 
 # Sync SDDM state only if /var/lib/caelestia-sddm has been initialized and is writable
 if [[ -d "$DEST" && -w "$DEST" ]]; then
@@ -45,7 +135,7 @@ os.replace(tmp, dst)
 PY
     fi
 
-    # 2. Sync active wallpaper
+    # 2. Sync active wallpaper media (live video / extracted scene / static image / solid fallback)
     WALL_PATH=""
     if [[ -f "$STATE/wallpaper/path.txt" ]]; then
         WALL_PATH="$(tr -d '\r\n' < "$STATE/wallpaper/path.txt")"
@@ -54,24 +144,94 @@ PY
         WALL_PATH="$(readlink -f "$STATE/wallpaper/current")"
     fi
 
-    if [[ -n "$WALL_PATH" && -f "$WALL_PATH" ]]; then
+    IS_WAYWALLEN_LIVE=0
+    if [[ -n "$WALL_PATH" && -e "$LIVE_CARD" ]]; then
+        if [[ "$(readlink -f "$WALL_PATH" 2>/dev/null || echo "$WALL_PATH")" == "$(readlink -f "$LIVE_CARD" 2>/dev/null || echo "$LIVE_CARD")" ]]; then
+            IS_WAYWALLEN_LIVE=1
+        fi
+    fi
+
+    if [[ "$IS_WAYWALLEN_LIVE" -eq 1 && -f "$SDDM_META" ]]; then
+        readarray -t META_LINES < <(python3 - "$SDDM_META" <<'PY'
+import json, sys
+try:
+    d = json.loads(open(sys.argv[1], encoding="utf-8").read())
+except Exception:
+    d = {}
+print(d.get("type", "solid"))
+print(d.get("video", ""))
+print(d.get("image", ""))
+PY
+)
+        MTYPE="${META_LINES[0]:-solid}"
+        MVIDEO="${META_LINES[1]:-}"
+        MIMAGE="${META_LINES[2]:-}"
+
+        if [[ "$MTYPE" == "video" && -n "$MVIDEO" && -f "$MVIDEO" ]]; then
+            POSTER_OK=0
+            if [[ -n "$MIMAGE" && -f "$MIMAGE" ]] && sync_image_file "$MIMAGE"; then
+                POSTER_OK=1
+            elif sync_image_file "$MVIDEO"; then
+                POSTER_OK=1
+            fi
+
+            if VNAME="$(sync_video_file "$MVIDEO")"; then
+                if [[ "$POSTER_OK" -eq 1 ]]; then
+                    write_media_qml "video" "$VNAME" "wallpaper"
+                else
+                    rm -f "$DEST/wallpaper"
+                    write_media_qml "video" "$VNAME" ""
+                fi
+            elif [[ "$POSTER_OK" -eq 1 ]]; then
+                clear_sddm_videos
+                write_media_qml "image" "" "wallpaper"
+            else
+                clear_sddm_videos
+                rm -f "$DEST/wallpaper"
+                write_media_qml "solid" "" ""
+            fi
+        elif [[ "$MTYPE" == "image" && -n "$MIMAGE" && -f "$MIMAGE" ]]; then
+            clear_sddm_videos
+            if sync_image_file "$MIMAGE"; then
+                write_media_qml "image" "" "wallpaper"
+            else
+                rm -f "$DEST/wallpaper"
+                write_media_qml "solid" "" ""
+            fi
+        else
+            # Clean vibrant Material 3 solid fill fallback
+            clear_sddm_videos
+            rm -f "$DEST/wallpaper"
+            write_media_qml "solid" "" ""
+        fi
+    elif [[ -n "$WALL_PATH" && -f "$WALL_PATH" ]]; then
         ext="${WALL_PATH##*.}"
         ext="${ext,,}"
-        tmp_w="$DEST/.wallpaper.tmp"
         case "$ext" in
-            mp4|mkv|webm|mov|gif)
-                if command -v ffmpeg >/dev/null 2>&1; then
-                    ffmpeg -y -v error -i "$WALL_PATH" -frames:v 1 -f image2 "$tmp_w"
+            mp4|mkv|webm|mov|avi)
+                POSTER_OK=0
+                sync_image_file "$WALL_PATH" && POSTER_OK=1
+                if VNAME="$(sync_video_file "$WALL_PATH")"; then
+                    write_media_qml "video" "$VNAME" "$( [[ "$POSTER_OK" -eq 1 ]] && echo "wallpaper" || echo "" )"
+                elif [[ "$POSTER_OK" -eq 1 ]]; then
+                    clear_sddm_videos
+                    write_media_qml "image" "" "wallpaper"
+                else
+                    clear_sddm_videos
+                    rm -f "$DEST/wallpaper"
+                    write_media_qml "solid" "" ""
                 fi
                 ;;
             *)
-                cp -f "$WALL_PATH" "$tmp_w"
+                clear_sddm_videos
+                if sync_image_file "$WALL_PATH"; then
+                    write_media_qml "image" "" "wallpaper"
+                else
+                    rm -f "$DEST/wallpaper"
+                    write_media_qml "solid" "" ""
+                fi
                 ;;
         esac
-        if [[ -f "$tmp_w" ]]; then
-            chmod 644 "$tmp_w"
-            mv -f "$tmp_w" "$DEST/wallpaper"
-        fi
     fi
 
     # 3. Sync Caelestia profile picture (~/.face) -> /var/lib/caelestia-sddm/avatar

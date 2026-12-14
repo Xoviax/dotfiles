@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.LocalStorage as Sql
+import QtMultimedia
 
 Item {
     id: root
@@ -44,6 +45,19 @@ Item {
         id: paletteLoader
         source: "file://" + root.stateDir + "/Colors.qml"
     }
+
+    // Dynamic wallpaper media manifest written by sync-sddm.sh ("video" | "image" | "solid")
+    Loader {
+        id: mediaLoader
+        source: "file://" + root.stateDir + "/Media.qml"
+    }
+
+    readonly property string sddmMediaType: (mediaLoader.item && mediaLoader.item.mediaType) ? mediaLoader.item.mediaType : "image"
+    readonly property string sddmVideoFile: (mediaLoader.item && mediaLoader.item.videoFile) ? mediaLoader.item.videoFile : ""
+    readonly property string sddmImageFile: (mediaLoader.item && mediaLoader.item.imageFile !== undefined) ? mediaLoader.item.imageFile : "wallpaper"
+    readonly property bool videoPlaying: videoBgLoader.item ? videoBgLoader.item.videoReady : false
+    readonly property bool imageReady: wallpaperImage.status === Image.Ready
+    readonly property bool useSolidFallback: root.sddmMediaType === "solid" || (!root.videoPlaying && !root.imageReady)
 
     readonly property color cSurface: (paletteLoader.item && paletteLoader.item.m3surface) ? paletteLoader.item.m3surface : "#131317"
     readonly property color cSurfaceContainer: (paletteLoader.item && paletteLoader.item.m3surfaceContainer) ? paletteLoader.item.m3surfaceContainer : "#201f23"
@@ -349,29 +363,65 @@ Item {
     // ==========================
     // 1. BACKGROUND + BLUR LAYER
     // ==========================
-    // Main display gets the dynamic wallpaper (backed by cSurface during load);
+    // Main display gets the dynamic wallpaper/video (or vibrant cSecondaryBg solid fill fallback);
     // secondary displays get a rich, colorful solid fill derived from the wallpaper's primary hue
     Rectangle {
         anchors.fill: parent
-        color: root.isPrimaryMonitor ? root.cSurface : root.cSecondaryBg
+        color: (root.isPrimaryMonitor && !root.useSolidFallback) ? root.cSurface : root.cSecondaryBg
     }
 
     Item {
         id: wallpaperLayer
         anchors.fill: parent
-        visible: root.isPrimaryMonitor
+        visible: root.isPrimaryMonitor && root.sddmMediaType !== "solid"
 
         Image {
             id: wallpaperImage
             anchors.fill: parent
-            source: root.isPrimaryMonitor ? ("file://" + root.stateDir + "/wallpaper") : ""
+            source: (root.isPrimaryMonitor && root.sddmMediaType !== "solid" && root.sddmImageFile.length > 0)
+                ? ("file://" + root.stateDir + "/" + root.sddmImageFile)
+                : ""
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: false
             smooth: true
+            visible: status === Image.Ready
         }
 
-        layer.enabled: root.isPrimaryMonitor
+        Loader {
+            id: videoBgLoader
+            anchors.fill: parent
+            active: root.isPrimaryMonitor && root.sddmMediaType === "video" && root.sddmVideoFile.length > 0
+            sourceComponent: Item {
+                id: videoContainer
+                anchors.fill: parent
+
+                readonly property bool videoReady: player.hasVideo
+                    && player.error === MediaPlayer.NoError
+                    && player.playbackState === MediaPlayer.PlayingState
+
+                MediaPlayer {
+                    id: player
+                    source: "file://" + root.stateDir + "/" + root.sddmVideoFile
+                    audioOutput: AudioOutput { muted: true }
+                    videoOutput: videoOut
+                    loops: MediaPlayer.Infinite
+                    autoPlay: true
+                }
+
+                VideoOutput {
+                    id: videoOut
+                    anchors.fill: parent
+                    fillMode: VideoOutput.PreserveAspectCrop
+                    opacity: videoContainer.videoReady ? 1.0 : 0.0
+                    Behavior on opacity {
+                        NumberAnimation { duration: 300; easing.type: Easing.OutCubic }
+                    }
+                }
+            }
+        }
+
+        layer.enabled: root.isPrimaryMonitor && !root.useSolidFallback
         layer.effect: MultiEffect {
             autoPaddingEnabled: false
             blurEnabled: true

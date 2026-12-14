@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ctypes
 import fcntl
+import io
 import json
 import os
 import re
@@ -46,6 +47,8 @@ SHELL_JSON = Path.home() / ".config" / "caelestia" / "shell.json"
 STATE_DIR = Path.home() / ".local" / "state" / "caelestia"
 LAST_SYNC_FILE = STATE_DIR / "waywallen-last-sync.json"
 MODE_FILE = STATE_DIR / "waywallen-mode.json"
+SDDM_META_FILE = STATE_DIR / "waywallen-sddm.json"
+CLEAN_WALLPAPER_PATH = STATE_DIR / "waywallen-clean-wallpaper.jpg"
 WALLPAPER_PATH_FILE = STATE_DIR / "wallpaper" / "path.txt"
 WALLPAPERS_DIR = Path(
     os.environ.get("CAELESTIA_WALLPAPERS_DIR", str(Path.home() / "Pictures" / "Wallpapers"))
@@ -56,6 +59,11 @@ LOCK_FILE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "waywallen-theme-s
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".gif"}
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi"}
 VALID_EXTS = IMAGE_EXTS | VIDEO_EXTS
+SCENE_SKIP_WORDS = (
+    "mask", "particle", "effect", "cursor", "fog", "rain", "snow", "dust",
+    "smoke", "glow", "flare", "spark", "lut", "noise", "bloom", "shadow",
+    "light", "beam", "ring",
+)
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
@@ -263,10 +271,10 @@ def resolve_candidate_path(raw: str | None, library_root: str | None) -> Path | 
     return None
 
 
-def lookup_wallpaper_image(wallpaper_id: str) -> tuple[Path | None, str]:
-    """Query Waywallen SQLite DB in read-only mode to find the best image/preview."""
+def lookup_wallpaper_entry(wallpaper_id: str) -> dict | None:
+    """Query Waywallen SQLite DB in read-only mode for full wallpaper metadata."""
     if not DB_FILE.is_file():
-        return None, ""
+        return None
 
     uri = f"file:{DB_FILE}?mode=ro"
     try:
@@ -283,26 +291,505 @@ def lookup_wallpaper_image(wallpaper_id: str) -> tuple[Path | None, str]:
         conn.close()
     except Exception as exc:
         log(f"DB lookup failed for id={wallpaper_id}: {exc}")
-        return None, ""
+        return None
 
     if not row:
-        return None, ""
+        return None
 
     display_name, wp_type, item_path, preview_path, lib_path = row
     wp_type = (wp_type or "").lower()
 
-    candidates: list[str | None]
-    if wp_type == "image":
-        candidates = [item_path, preview_path]
+    def resolve_any(raw: str | None) -> Path | None:
+        if not raw:
+            return None
+        p = Path(raw)
+        if not p.is_absolute() and lib_path:
+            p = Path(lib_path) / p
+        try:
+            p = p.resolve()
+        except OSError:
+            return None
+        return p if p.is_file() else None
+
+    return {
+        "id": str(wallpaper_id),
+        "title": display_name or str(wallpaper_id),
+        "type": wp_type,
+        "resource": resolve_any(item_path),
+        "preview": resolve_candidate_path(preview_path, lib_path),
+        "image_fallback": resolve_candidate_path(item_path, lib_path),
+    }
+
+
+def _get_liblz4():
+    for soname in ("liblz4.so.1", "liblz4.so"):
+        try:
+            lib = ctypes.CDLL(soname)
+            lib.LZ4_decompress_safe.argtypes = [
+                ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int
+            ]
+            lib.LZ4_decompress_safe.restype = ctypes.c_int
+            return lib
+        except OSError:
+            continue
+    return None
+
+
+def _decode_we_tex(raw: bytes, liblz4, allow_small: bool = False):
+    """Decode Wallpaper Engine TEXV/TEXI/TEXB (LZ4, RGBA8888, DXT1/3/5, PNG/JPG/WebP)."""
+    from PIL import Image
+
+    pos = 0
+
+    def read_cstr() -> str:
+        nonlocal pos
+        end = raw.index(b"\x00", pos)
+        s = raw[pos:end].decode("ascii", "ignore")
+        pos = end + 1
+        return s
+
+    def read_u32() -> int:
+        nonlocal pos
+        v = struct.unpack_from("<I", raw, pos)[0]
+        pos += 4
+        return v
+
+    def read_i32() -> int:
+        nonlocal pos
+        v = struct.unpack_from("<i", raw, pos)[0]
+        pos += 4
+        return v
+
+    if not read_cstr().startswith("TEXV"):
+        return None
+    if not read_cstr().startswith("TEXI"):
+        return None
+
+    fmt = read_u32()
+    _flags = read_u32()
+    _tex_w, _tex_h, img_w, img_h = read_u32(), read_u32(), read_u32(), read_u32()
+    _unk = read_u32()
+
+    if not allow_small:
+        if max(img_w, img_h) < 800 or min(img_w, img_h) < 450:
+            return None
+        ratio = img_w / max(1, img_h)
+        if ratio < 0.45 or ratio > 4.5:
+            return None
+
+    texb = read_cstr()
+    if not texb.startswith("TEXB"):
+        return None
+    bver = int(texb[4:])
+    _img_count = read_u32()
+    freeimage_fmt = -1
+    is_mp4 = 0
+    if bver >= 3:
+        freeimage_fmt = read_i32()
+    if bver >= 4:
+        is_mp4 = read_u32()
+    if is_mp4:
+        return None
+    mip_count = read_u32()
+    if mip_count < 1:
+        return None
+
+    mip_w, mip_h = read_u32(), read_u32()
+    is_lz4 = 0
+    decomp_size = 0
+    if bver >= 2:
+        is_lz4 = read_u32()
+        decomp_size = read_u32()
+    byte_size = read_u32()
+    payload = raw[pos : pos + byte_size]
+
+    if is_lz4 == 1:
+        if liblz4 is None or decomp_size <= 0 or decomp_size > 128 * 1024 * 1024:
+            return None
+        out_buf = ctypes.create_string_buffer(decomp_size)
+        n = liblz4.LZ4_decompress_safe(payload, out_buf, len(payload), decomp_size)
+        if n < 0:
+            return None
+        data = out_buf.raw[:n]
     else:
-        candidates = [preview_path, item_path]
+        data = payload
 
-    for cand in candidates:
-        resolved = resolve_candidate_path(cand, lib_path)
-        if resolved is not None:
-            return resolved, display_name or wallpaper_id
+    if freeimage_fmt != -1 or data[:4] in (b"\x89PNG", b"RIFF") or data[:3] == b"\xff\xd8\xff":
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    elif fmt == 0:  # RGBA8888
+        im = Image.frombytes("RGBA", (mip_w, mip_h), data)
+    elif fmt in (4, 6, 7):  # DXT5=4(BC3), DXT3=6(BC2), DXT1=7(BC1)
+        bcn_mode = {7: 1, 6: 2, 4: 3}[fmt]
+        im = Image.frombytes("RGBA", (mip_w, mip_h), data, "bcn", bcn_mode)
+    else:
+        return None
 
-    return None, display_name or wallpaper_id
+    if 0 < img_w <= im.width and 0 < img_h <= im.height:
+        im = im.crop((0, 0, img_w, img_h))
+    return im
+
+
+def _parse_vec(v, default: list[float]) -> list[float]:
+    if isinstance(v, dict):
+        v = v.get("value", default)
+    if isinstance(v, str):
+        try:
+            parts = [float(x) for x in v.split()]
+            return parts if parts else default
+        except ValueError:
+            return default
+    if isinstance(v, (list, tuple)):
+        try:
+            return [float(x) for x in v]
+        except (TypeError, ValueError):
+            return default
+    return default
+
+
+def _parse_bool(v, default: bool = True) -> bool:
+    if isinstance(v, dict):
+        v = v.get("value", default)
+    return v if isinstance(v, bool) else default
+
+
+def _parse_float(v, default: float = 1.0) -> float:
+    if isinstance(v, dict):
+        v = v.get("value", default)
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _composite_scene_json(read_entry, liblz4):
+    """Composite visible image layers from scene.json onto its orthogonal canvas."""
+    from PIL import Image
+
+    sc_raw = read_entry("scene.json")
+    if not sc_raw:
+        return None
+    sc = json.loads(sc_raw.decode("utf-8", "ignore"))
+    ortho = (sc.get("general") or {}).get("orthogonalprojection") or {}
+    cw = int(ortho.get("width") or 0)
+    ch = int(ortho.get("height") or 0)
+    if cw < 640 or ch < 360 or cw > 16384 or ch > 16384:
+        return None
+
+    # Downscale working canvas early if authored above 2560px wide so compositing stays fast
+    work_scale = min(1.0, 2560.0 / cw)
+    ww = max(1, int(round(cw * work_scale)))
+    wh = max(1, int(round(ch * work_scale)))
+    canvas = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    layers_drawn = 0
+
+    for obj in sc.get("objects") or []:
+        if not isinstance(obj, dict):
+            continue
+        img_ref = obj.get("image")
+        if not img_ref or not _parse_bool(obj.get("visible", True), True):
+            continue
+        if obj.get("parent") is not None:
+            continue
+        size = _parse_vec(obj.get("size"), [0.0, 0.0])
+        if len(size) < 2 or size[0] < 32 or size[1] < 32:
+            continue
+
+        m_raw = read_entry(img_ref)
+        if not m_raw:
+            continue
+        try:
+            model = json.loads(m_raw.decode("utf-8", "ignore"))
+        except Exception:
+            continue
+        mat_ref = model.get("material")
+        if not mat_ref:
+            continue
+        mat_raw = read_entry(mat_ref)
+        if not mat_raw:
+            continue
+        try:
+            mat = json.loads(mat_raw.decode("utf-8", "ignore"))
+        except Exception:
+            continue
+        passes = mat.get("passes") or []
+        if not passes or not isinstance(passes[0], dict):
+            continue
+        blending = str(passes[0].get("blending", "normal")).lower()
+        if blending not in ("normal", "translucent", ""):
+            continue
+        tex_list = passes[0].get("textures") or []
+        if not tex_list or not isinstance(tex_list[0], str):
+            continue
+        tex_ref = "materials/" + tex_list[0].replace("\\", "/").lstrip("/")
+        if not tex_ref.lower().endswith(".tex"):
+            tex_ref += ".tex"
+        if any(w in tex_ref.lower() for w in SCENE_SKIP_WORDS):
+            continue
+        t_raw = read_entry(tex_ref)
+        if not t_raw:
+            continue
+        try:
+            im = _decode_we_tex(t_raw, liblz4, allow_small=True)
+        except Exception:
+            continue
+        if im is None:
+            continue
+        im = im.convert("RGBA")
+
+        scale = _parse_vec(obj.get("scale"), [1.0, 1.0, 1.0])
+        origin = _parse_vec(obj.get("origin"), [cw / 2.0, ch / 2.0, 0.0])
+        alpha = _parse_float(obj.get("alpha"), 1.0)
+        if alpha <= 0.01:
+            continue
+
+        sx = scale[0] if len(scale) >= 1 else 1.0
+        sy = scale[1] if len(scale) >= 2 else 1.0
+        if sx < 0:
+            im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        if sy < 0:
+            im = im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+        tw = max(1, int(round(size[0] * abs(sx) * work_scale)))
+        th = max(1, int(round(size[1] * abs(sy) * work_scale)))
+        if tw > ww * 3 or th > wh * 3:
+            continue
+        if im.size != (tw, th):
+            im = im.resize((tw, th), Image.Resampling.LANCZOS)
+        if alpha < 0.999:
+            a = im.getchannel("A").point(lambda p: int(p * alpha))
+            im.putalpha(a)
+
+        cx = origin[0] * work_scale
+        cy = (ch - origin[1]) * work_scale
+        paste_x = int(round(cx - tw / 2.0))
+        paste_y = int(round(cy - th / 2.0))
+
+        layer = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+        layer.paste(im, (paste_x, paste_y))
+        canvas = Image.alpha_composite(canvas, layer)
+        layers_drawn += 1
+
+    if layers_drawn == 0:
+        return None
+
+    # Require the composited canvas to be mostly filled (skip purely procedural/empty scenes)
+    alpha_bytes = canvas.getchannel("A").resize((64, 64)).tobytes()
+    filled_frac = sum(1 for b in alpha_bytes if b >= 200) / len(alpha_bytes)
+    if filled_frac < 0.75:
+        return None
+
+    bg = Image.new("RGBA", (ww, wh), (0, 0, 0, 255))
+    return Image.alpha_composite(bg, canvas).convert("RGB")
+
+
+def extract_scene_background(pkg_path: Path, dst_path: Path) -> Path | None:
+    """Extract & composite full-resolution wallpaper artwork from a Wallpaper Engine scene.pkg."""
+    from PIL import Image
+
+    if not pkg_path.is_file() or pkg_path.suffix.lower() != ".pkg":
+        return None
+
+    liblz4 = _get_liblz4()
+    best_img = None
+    try:
+        with open(pkg_path, "rb") as f:
+            vlen = struct.unpack("<I", f.read(4))[0]
+            if not f.read(vlen).decode("utf-8", "ignore").startswith("PKGV"):
+                return None
+            cnt = struct.unpack("<I", f.read(4))[0]
+            if cnt > 100_000:
+                return None
+            entries = []
+            entry_map: dict[str, tuple[int, int]] = {}
+            for _ in range(cnt):
+                nlen = struct.unpack("<I", f.read(4))[0]
+                name = f.read(nlen).decode("utf-8", "ignore")
+                off, sz = struct.unpack("<II", f.read(8))
+                entries.append((name, off, sz))
+                entry_map[name.replace("\\", "/").lower().lstrip("/")] = (off, sz)
+            base = f.tell()
+
+            def read_entry(rel: str) -> bytes | None:
+                key = rel.replace("\\", "/").lower().lstrip("/")
+                hit = entry_map.get(key)
+                if not hit:
+                    return None
+                f.seek(base + hit[0])
+                return f.read(hit[1])
+
+            # 1. Preferred: full multi-layer composite from scene.json (preserves eyes/hair/etc.)
+            try:
+                best_img = _composite_scene_json(read_entry, liblz4)
+            except Exception as exc:
+                log(f"scene.json composite skipped for {pkg_path.name}: {exc}")
+
+            # 2. Fallback: largest opaque full-canvas .tex inside scene.pkg
+            if best_img is None:
+                texes = [
+                    e for e in entries
+                    if e[0].lower().endswith(".tex")
+                    and e[2] >= 30_000
+                    and not any(w in e[0].lower() for w in SCENE_SKIP_WORDS)
+                ]
+                texes.sort(key=lambda x: -x[2])
+
+                best_score = -1.0
+                for _name, off, sz in texes[:8]:
+                    f.seek(base + off)
+                    raw = f.read(sz)
+                    try:
+                        im = _decode_we_tex(raw, liblz4)
+                        if im is None:
+                            continue
+                        if "A" in im.getbands():
+                            alpha_bytes = im.getchannel("A").resize((64, 64)).tobytes()
+                            opaque_frac = sum(1 for b in alpha_bytes if b >= 240) / len(alpha_bytes)
+                            if opaque_frac < 0.90:
+                                continue
+                        w, h = im.size
+                        ratio = w / max(1, h)
+                        score = w * h * (1.3 if ratio >= 1.25 else 1.0)
+                        if score > best_score:
+                            best_score = score
+                            best_img = im
+                    except Exception:
+                        continue
+    except Exception as exc:
+        log(f"scene.pkg parse failed for {pkg_path}: {exc}")
+        return None
+
+    if best_img is None:
+        return None
+
+    w, h = best_img.size
+    if w > 2560:
+        nh = max(1, int(round(h * (2560 / w))))
+        best_img = best_img.resize((2560, nh), Image.Resampling.LANCZOS)
+
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_jpg = tempfile.mkstemp(dir=str(dst_path.parent), prefix=".ww-clean.", suffix=".jpg")
+    os.close(fd)
+    try:
+        best_img.convert("RGB").save(tmp_jpg, "JPEG", quality=93, optimize=True)
+        os.chmod(tmp_jpg, 0o644)
+        os.replace(tmp_jpg, dst_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_jpg)
+        except OSError:
+            pass
+        raise
+    return dst_path
+
+
+def save_clean_image(src_path: Path, dst_path: Path, min_dim: int = 0) -> Path | None:
+    """Save an unbadged clean JPEG copy from an image or video file."""
+    from PIL import Image
+
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_frame: Path | None = None
+    open_path = src_path
+
+    if src_path.suffix.lower() in VIDEO_EXTS:
+        fd, tmp_str = tempfile.mkstemp(suffix=".png", prefix="ww-vframe-")
+        os.close(fd)
+        tmp_frame = Path(tmp_str)
+        # Seek 1s in to skip black fade-ins; fall back to frame 0 for ultra-short loops
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-ss", "1", "-i", str(src_path), "-frames:v", "1", str(tmp_frame)],
+            capture_output=True,
+        )
+        if r.returncode != 0 or not tmp_frame.is_file() or tmp_frame.stat().st_size == 0:
+            r2 = subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-i", str(src_path), "-frames:v", "1", str(tmp_frame)],
+                capture_output=True,
+            )
+            if r2.returncode != 0 or not tmp_frame.is_file() or tmp_frame.stat().st_size == 0:
+                tmp_frame.unlink(missing_ok=True)
+                return None
+        open_path = tmp_frame
+
+    try:
+        with Image.open(open_path) as im:
+            try:
+                im.seek(0)
+            except EOFError:
+                pass
+            im.load()
+            w, h = im.size
+            if min_dim > 0 and max(w, h) < min_dim:
+                return None
+            rgb = im.convert("RGB")
+            if w > 2560:
+                nh = max(1, int(round(h * (2560 / w))))
+                rgb = rgb.resize((2560, nh), Image.Resampling.LANCZOS)
+    except Exception:
+        return None
+    finally:
+        if tmp_frame and tmp_frame.exists():
+            tmp_frame.unlink(missing_ok=True)
+
+    fd, tmp_jpg = tempfile.mkstemp(dir=str(dst_path.parent), prefix=".ww-clean.", suffix=".jpg")
+    os.close(fd)
+    try:
+        rgb.save(tmp_jpg, "JPEG", quality=93, optimize=True)
+        os.chmod(tmp_jpg, 0o644)
+        os.replace(tmp_jpg, dst_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_jpg)
+        except OSError:
+            pass
+        raise
+    return dst_path
+
+
+def prepare_sddm_media(entry: dict) -> tuple[dict, Path | None]:
+    """Prepare clean SDDM/Lockscreen media (video / extracted scene / preview / solid fallback).
+    Returns (sddm_meta_dict, best_source_image_for_live_card)."""
+    wp_type = entry["type"]
+    resource: Path | None = entry["resource"]
+    preview: Path | None = entry["preview"]
+    image_fallback: Path | None = entry["image_fallback"]
+
+    # 1. Video wallpaper -> Live looping video + full-res extracted poster frame
+    if wp_type == "video" and resource and resource.suffix.lower() in VIDEO_EXTS:
+        poster = save_clean_image(resource, CLEAN_WALLPAPER_PATH)
+        if poster is None and preview:
+            poster = save_clean_image(preview, CLEAN_WALLPAPER_PATH)
+        meta = {
+            "type": "video",
+            "video": str(resource),
+            "image": str(poster) if poster else "",
+        }
+        return meta, (poster or preview)
+
+    # 2. Scene wallpaper -> Extract full-res opaque background from scene.pkg
+    if wp_type == "scene" and resource and resource.suffix.lower() == ".pkg":
+        extracted = extract_scene_background(resource, CLEAN_WALLPAPER_PATH)
+        if extracted is not None:
+            return {"type": "image", "image": str(extracted)}, extracted
+        # Fallback to crisp unbadged preview (>= 480px), else vibrant solid fill
+        if preview:
+            clean_prev = save_clean_image(preview, CLEAN_WALLPAPER_PATH, min_dim=480)
+            if clean_prev is not None:
+                return {"type": "image", "image": str(clean_prev)}, clean_prev
+        return {"type": "solid"}, preview
+
+    # 3. Static image wallpaper inside Waywallen
+    if wp_type == "image" and image_fallback:
+        clean_img = save_clean_image(image_fallback, CLEAN_WALLPAPER_PATH)
+        if clean_img is not None:
+            return {"type": "image", "image": str(clean_img)}, clean_img
+
+    # 4. Web / glTF / other -> Crisp unbadged preview (>= 480px), else solid fill
+    if preview:
+        clean_prev = save_clean_image(preview, CLEAN_WALLPAPER_PATH, min_dim=480)
+        if clean_prev is not None:
+            return {"type": "image", "image": str(clean_prev)}, clean_prev
+
+    return {"type": "solid"}, (preview or image_fallback)
 
 
 def generate_live_card(src_path: Path, dst_path: Path, title: str = "") -> Path:
@@ -542,30 +1029,49 @@ def sync_once(force: bool = False, from_waywallen_event: bool = False) -> bool:
     if not wid:
         return False
 
-    image_path, title = lookup_wallpaper_image(wid)
-    if image_path is None:
+    entry = lookup_wallpaper_entry(wid)
+    if entry is None:
+        log(f"No DB entry found for id={wid}")
+        return False
+
+    title = entry["title"]
+    fallback_img = entry["preview"] or entry["image_fallback"]
+    if fallback_img is None and entry["type"] != "scene" and entry["type"] != "video":
         log(f"No usable preview/image found for id={wid} ({title})")
         return False
 
     last = load_last_sync()
+    sig_path = str(entry["resource"] or fallback_img or "")
     changed = (
         last.get("wallpaper_id") != wid
-        or last.get("image_path") != str(image_path)
+        or last.get("image_path") != sig_path
         or not LIVE_CARD_PATH.is_file()
+        or not SDDM_META_FILE.is_file()
     )
 
     if not force and not changed:
         return False
 
+    # Prepare clean SDDM/Lockscreen media (video / extracted scene / preview / solid fallback)
+    sddm_meta, card_src = prepare_sddm_media(entry)
+    atomic_write_text(SDDM_META_FILE, json.dumps(sddm_meta) + "\n")
+    if sddm_meta.get("type") == "solid" and CLEAN_WALLPAPER_PATH.exists():
+        CLEAN_WALLPAPER_PATH.unlink(missing_ok=True)
+
+    card_image = card_src or fallback_img
+    if card_image is None:
+        log(f"No usable card artwork found for id={wid} ({title})")
+        return False
+
     # Always keep the Live card thumbnail fresh
     try:
-        generate_live_card(image_path, LIVE_CARD_PATH, title=title)
+        generate_live_card(card_image, LIVE_CARD_PATH, title=title)
     except Exception as exc:
         log(f"Failed to generate {LIVE_CARD_PATH}: {exc}")
         return False
 
     # If the user actively chose a new live wallpaper in Waywallen UI, ensure Live mode is active
-    if from_waywallen_event and (last.get("wallpaper_id") != wid or last.get("image_path") != str(image_path)):
+    if from_waywallen_event and (last.get("wallpaper_id") != wid or last.get("image_path") != sig_path):
         if get_mode() != "live":
             log("New wallpaper chosen in Waywallen UI -> switching back to Live mode")
             set_mode("live")
@@ -574,14 +1080,14 @@ def sync_once(force: bool = False, from_waywallen_event: bool = False) -> bool:
 
     # In static mode (without an explicit Waywallen wallpaper change), only refresh the card thumbnail
     if get_mode() == "static" and not force:
-        save_last_sync(wid, str(image_path))
+        save_last_sync(wid, sig_path)
         return False
 
-    log(f"Syncing Caelestia theme from {source}: '{title}' (id={wid}) -> {LIVE_CARD_PATH}")
+    log(f"Syncing Caelestia theme from {source}: '{title}' (id={wid}, sddm={sddm_meta.get('type')}) -> {LIVE_CARD_PATH}")
     if not apply_caelestia_theme_from_live_card():
         return False
 
-    save_last_sync(wid, str(image_path))
+    save_last_sync(wid, sig_path)
     return True
 
 
