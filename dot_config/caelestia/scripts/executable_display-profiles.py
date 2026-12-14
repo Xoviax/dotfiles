@@ -235,6 +235,92 @@ def ensure_at_least_one_enabled(monitors: list[dict], silent: bool = False) -> b
     return ok
 
 
+def compute_laptop_workspace_plan(all_monitors: list[dict]) -> dict[int, tuple[str, bool, bool]] | None:
+    """Compute dynamic workspace -> (monitor, persistent, default) plan for laptop hosts.
+    Returns None on desktops (no eDP-* panel) so desktop static workspace rules stay untouched.
+
+    Allocation rules (matching sandalphon muscle memory):
+      - 1 active display (Internal only, External only, or Mirror): 1..5 on primary; 6..10 non-persistent
+      - 2 active displays (Internal + 1 Ext, or 2 Externals):       1..5 on primary, 6..10 on secondary (5:5)
+      - 3 active displays (Internal + 2 Ext, or 3 Externals):       1..5 primary, 6..7 Ext1, 8..9 Ext2 (5:2:2)
+      - 4+ active displays:                                         1..5 primary, 6..10 split across externals
+    """
+    if not any(str(m.get("name", "")).startswith("eDP") for m in all_monitors):
+        return None
+
+    active = [
+        m for m in all_monitors
+        if m.get("name")
+        and not m.get("disabled", False)
+        and str(m.get("mirrorOf") or "none") == "none"
+    ]
+    if not active:
+        return None
+
+    internals = [m for m in active if str(m["name"]).startswith("eDP")]
+    externals = sorted(
+        [m for m in active if not str(m["name"]).startswith("eDP")],
+        key=lambda m: (int(m.get("x", 0)), int(m.get("y", 0)), str(m["name"])),
+    )
+
+    if internals:
+        primary = internals[0]["name"]
+        others = [m["name"] for m in externals]
+    else:
+        primary = externals[0]["name"]
+        others = [m["name"] for m in externals[1:]]
+
+    # Plan maps workspace_id -> (monitor_name, persistent, is_default)
+    plan: dict[int, tuple[str, bool, bool]] = {}
+    for ws in range(1, 6):
+        plan[ws] = (primary, True, ws == 1)
+
+    if len(others) == 0:
+        for ws in range(6, 11):
+            plan[ws] = (primary, False, False)
+    elif len(others) == 1:
+        ext = others[0]
+        for ws in range(6, 11):
+            plan[ws] = (ext, True, ws == 6)
+    elif len(others) == 2:
+        ext1, ext2 = others[0], others[1]
+        plan[6] = (ext1, True, True)
+        plan[7] = (ext1, True, False)
+        plan[8] = (ext2, True, True)
+        plan[9] = (ext2, True, False)
+        plan[10] = (primary, False, False)
+    else:
+        # 3+ externals: distribute workspaces 6..10 across externals (at least 1 each up to 5)
+        slots = list(range(6, 11))
+        for idx, ws in enumerate(slots):
+            target = others[idx % len(others)]
+            is_def = idx < len(others)
+            plan[ws] = (target, True, is_def)
+
+    return plan
+
+
+def sync_laptop_workspaces(all_monitors: list[dict] | None = None) -> bool:
+    """Apply dynamic workspace-to-monitor rules on laptops (no-op on desktops)."""
+    monitors = all_monitors if all_monitors is not None else hyprctl_json("monitors", "all")
+    if not monitors:
+        return False
+
+    plan = compute_laptop_workspace_plan(monitors)
+    if plan is None:
+        return False
+
+    calls: list[str] = []
+    for ws in range(1, 11):
+        mon, persistent, is_default = plan[ws]
+        p_str = "true" if persistent else "false"
+        d_str = ", default = true" if is_default else ""
+        calls.append(
+            f'hl.workspace_rule({{ workspace = {ws}, monitor = "{mon}", persistent = {p_str}{d_str} }})'
+        )
+    return hyprctl_eval("; ".join(calls))
+
+
 def cmd_save() -> int:
     monitors = hyprctl_json("monitors", "all")
     if not monitors:
@@ -252,6 +338,7 @@ def cmd_save() -> int:
         "monitors": [monitor_to_spec(m, id_map, num_to_name) for m in monitors if m.get("name") in id_map],
     }
     save_store(store)
+    sync_laptop_workspaces(monitors)
     return 0
 
 
@@ -310,6 +397,7 @@ def cmd_apply(silent: bool = False) -> int:
 
     if not profile or not isinstance(profile.get("monitors"), list):
         ensure_at_least_one_enabled(monitors, silent=silent)
+        sync_laptop_workspaces()
         return 0
 
     saved_list = sanitize_non_mirror_overlaps(profile["monitors"])
@@ -317,9 +405,11 @@ def cmd_apply(silent: bool = False) -> int:
     enabled_in_profile = [s for s in saved_list if not s.get("disabled", False) and s.get("id") in id_to_name]
     if not enabled_in_profile:
         ensure_at_least_one_enabled(monitors, silent=silent)
+        sync_laptop_workspaces()
         return 0
 
     if state_matches_profile(monitors, saved_list, id_map):
+        sync_laptop_workspaces(monitors)
         return 0
 
     # Enable target monitors FIRST, disable others SECOND (never drop to 0 active outputs mid-switch)
@@ -357,6 +447,9 @@ def cmd_apply(silent: bool = False) -> int:
         hyprctl_eval("; ".join(unmirror_disable))
         time.sleep(0.35)
     ok = hyprctl_eval("; ".join(calls))
+    if ok:
+        time.sleep(0.25)
+        sync_laptop_workspaces()
     if ok and not silent:
         active_names = [id_to_name[s["id"]] for s in enabled_in_profile]
         toast("Display profile restored", f"Active: {', '.join(active_names)}", "monitor")
@@ -389,6 +482,8 @@ def cmd_reset() -> int:
     ]
     if calls:
         hyprctl_eval("; ".join(calls))
+        time.sleep(0.25)
+        sync_laptop_workspaces()
     toast("Display layout reset", "Cleared saved setup for these displays", "restart_alt")
     return 0
 
@@ -467,7 +562,9 @@ def cmd_watch() -> int:
                     debounce_until = None
                     if recently_applied():
                         # Refresh tracked key after our own apply without re-triggering
-                        last_key = topology_key(hyprctl_json("monitors", "all"))
+                        refreshed = hyprctl_json("monitors", "all")
+                        last_key = topology_key(refreshed)
+                        sync_laptop_workspaces(refreshed)
                         continue
 
                     current_monitors = hyprctl_json("monitors", "all")
@@ -479,8 +576,9 @@ def cmd_watch() -> int:
                         last_key = new_key
                         cmd_apply(silent=False)
                     else:
-                        # Same physical monitors (e.g. user toggled in widget): only enforce 0-active safety net
+                        # Same physical monitors (e.g. user toggled in widget): enforce safety net & resync workspaces
                         ensure_at_least_one_enabled(current_monitors, silent=False)
+                        sync_laptop_workspaces()
         except OSError:
             time.sleep(2.0)
         finally:
@@ -492,7 +590,7 @@ def cmd_watch() -> int:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Usage: display-profiles.py <save|apply|reset|status|watch> [--silent]", file=sys.stderr)
+        print("Usage: display-profiles.py <save|apply|reset|status|workspaces|watch> [--silent]", file=sys.stderr)
         return 2
 
     cmd = sys.argv[1]
@@ -506,6 +604,8 @@ def main() -> int:
         return cmd_reset()
     if cmd == "status":
         return cmd_status()
+    if cmd == "workspaces":
+        return 0 if sync_laptop_workspaces() else 0
     if cmd == "watch":
         return cmd_watch()
 

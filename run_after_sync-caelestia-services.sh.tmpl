@@ -94,4 +94,10 @@ PY
         setsid -f "$SCRIPTS/clipsync.py" daemon >/dev/null 2>&1 || true
     fi
 {{- end }}
+
+{{- if .enableDisplayWidget }}
+    if [[ -x "$SCRIPTS/display-profiles.py" ]]; then
+        "$SCRIPTS/display-profiles.py" workspaces >/dev/null 2>&1 || true
+    fi
+{{- end }}
 fi
