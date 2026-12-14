@@ -205,6 +205,10 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("command -v waywallen >/dev/null 2>&1 && waywallen --display-backend layer-shell --no-ui")
     hl.exec_cmd("command -v waywallen >/dev/null 2>&1 && ~/.config/caelestia/scripts/waywallen-theme-sync.py watch")
 {{- end }}
+{{- if .enableClipSync }}
+    -- Encrypted LAN clipboard sync (text + images) between sandalphon <-> camael (starts when key exists)
+    hl.exec_cmd("[ -f ~/.config/caelestia/clipsync.key ] && ~/.config/caelestia/scripts/clipsync.py daemon")
+{{- end }}
 {{- if .isDesktop }}
     -- Re-upload Kitty ANSI palette after NVIDIA suspend/resume so tclock digits never turn black
     hl.exec_cmd("~/.config/caelestia/scripts/kitty-wake-restore.sh watch")

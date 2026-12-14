@@ -26,6 +26,7 @@
 | **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active static or Waywallen live wallpaper (`caelestia-cli` + `waywallen-theme-sync.py`) | Static Catppuccin Mocha (isolated) |
 | **Live Wallpapers** | **Waywallen** + `open-wallpaper-engine` (interactive Steam Wallpaper Engine Scenes, Web, Video, 3D glTF on Hyprland `wlr-layer-shell` with Vulkan DMA-BUF, auto-pause on fullscreen/GameMode/lock/battery) integrated into Caelestia's wallpaper switcher via a live preview card (`Waywallen Live`) + dedicated **`Waywallen`** button *(gated by `enableWaywallen`)* | Standard Plasma wallpaper |
+| **LAN Clipboard Sync** | AES-256-GCM encrypted LAN clipboard daemon (`clipsync.py` + `wl-paste`/`wl-copy`) syncing **text & images/screenshots** between `sandalphon` ↔ `camael` with HMAC UDP auto-discovery and password-manager exclusion *(gated by `enableClipSync`)* | — |
 | **Terminal** | Kitty (`launch-kitty.sh` + live `sequences.txt` + Caelestia ASCII `fastfetch` + NVIDIA wake palette restore on `sandalphon`) | Kitty (`mocha.conf`) |
 | **File Manager** | Nautilus (auto-linked dynamic `gtk-4.0/gtk.css` + dynamic Material 3 Papirus folder icons via `sync-nautilus-icons.py`) | Dolphin + Plasma/Catppuccin GTK4 restored on login |
 | **VPN** | Private Internet Access (`pia-vpn.sh` event-driven server region & protocol sync into Caelestia's VPN panel) | PIA Desktop client |
@@ -46,7 +47,7 @@ This repo uses [`.chezmoi.toml.tmpl`](.chezmoi.toml.tmpl) and [`.chezmoiignore`]
   - **Laptop — `camael`** (`isLaptop = true`, MSI GE75 Raider 9SE): Hybrid Intel UHD 630 + RTX 2060 `AQ_DRM_DEVICES` resolver, `codium` editor, SteelSeries per-key RGB cycler (`msi-rgb-cycle`, `XF86Launch3` hardware button, live wallpaper preview hook), PipeWire/ALSA headphone mixer fix (`analog-output-headphones.conf`), extra aesthetics/zoom/theme menu binds, `eDP-1` primary SDDM.
   - **Other hosts** (`profile = "generic"`): Prompts once during `chezmoi init` (`generic` / `desktop` / `laptop`), defaulting safely to shared Caelestia + Omarchy configs without deploying hardware-specific monitor/RGB rules.
 - **Per-machine feature flags** in `~/.config/chezmoi/chezmoi.toml`:
-  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableDisplayWidget`, `enableWaywallen`, `enableMsiRgb`, `enableHyteY70`.
+  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableDisplayWidget`, `enableWaywallen`, `enableClipSync`, `enableMsiRgb`, `enableHyteY70`.
 - **Version-proof Quickshell overlay**: [`sync-quickshell-overlay.sh`](dot_config/caelestia/scripts/executable_sync-quickshell-overlay.sh) (run automatically via [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) and the shared pacman PostTransaction hook [`99-caelestia-sync-overlay.hook`](system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook)) mirrors `/etc/xdg/quickshell/caelestia/` around tracked overrides so `shell.qml` and upstream symlinks stay synced automatically across every `caelestia-shell` upgrade.
 
 ### Common Sync Workflows

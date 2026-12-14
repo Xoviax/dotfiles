@@ -78,3 +78,7 @@ system/**
 .config/waywallen/**
 .local/bin/waywallen-switch
 {{- end }}
+
+{{- if not .enableClipSync }}
+.config/caelestia/scripts/clipsync.py
+{{- end }}

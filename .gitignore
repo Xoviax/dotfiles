@@ -4,3 +4,5 @@ __pycache__/
 *.bak
 *~
 dot_face
+clipsync.key
+*.key
