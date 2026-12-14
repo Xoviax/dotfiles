@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Ensure Quickshell overlay directories that contain Chezmoi-managed overrides are
+# real directories (not symlinks into /etc/xdg/quickshell/caelestia) before apply.
+
+set -euo pipefail
+
+OVERLAY="{{ .chezmoi.homeDir }}/.config/quickshell/caelestia"
+UPSTREAM="/etc/xdg/quickshell/caelestia"
+
+for rel in "modules/launcher" "modules/launcher/items"; do
+    path="$OVERLAY/$rel"
+    if [[ -L "$path" ]]; then
+        target="$(readlink "$path" || true)"
+        if [[ "$target" == "$UPSTREAM"* ]]; then
+            rm -f "$path"
+        fi
+    fi
+done

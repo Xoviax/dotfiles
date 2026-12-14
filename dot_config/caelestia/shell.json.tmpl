@@ -1,4 +1,9 @@
 {
+{{- if and .enableWaywallen (stat "/usr/bin/waywallen") }}
+    "background": {
+        "enabled": false
+    },
+{{- end }}
     "bar": {
 {{- if .isDesktop }}
         "excludedScreens": [

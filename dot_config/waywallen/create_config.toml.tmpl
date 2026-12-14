@@ -1,0 +1,58 @@
+[global]
+queue_mode = "sequential"
+rotation_secs = 0
+audio_fade_ms = 500
+mute_when_other_audio = true
+audio_capture_enabled = true
+manual_muted = false
+pointer_forwarding_enabled = true
+autostart_enabled = false
+hide_tray_icon = false
+debug_logging_enabled = false
+
+[global.renderer]
+enable_audio = true
+volume = 100
+audio_output = ""
+
+[global.layout]
+fillmode = "preserve_aspect_crop"
+align = "center"
+rotation = "normal"
+
+[global.auto_replay]
+any_window_scope = "current_display"
+focused_scope = "current_display"
+maximized_scope = "current_display"
+fullscreen_scope = "current_display"
+any_window = "none"
+focused = "none"
+maximized = "none"
+fullscreen = "pause"
+session_locked = "stop"
+session_inactive = "stop"
+gamemode = "pause"
+on_battery = "{{ if .isLaptop }}pause{{ else }}none{{ end }}"
+resume_delay_ms = 250
+
+[plugin.waywallen-video]
+hwdec = "auto"
+fps = "60"
+enable_audio = "true"
+volume = "100"
+resolution = "-2"
+
+[plugin.wescene-renderer]
+hwdec = "auto"
+fps = "60"
+msaa = "1"
+enable_audio = "true"
+volume = "100"
+resolution = "-2"
+
+[plugin.weweb-renderer]
+fps = "60"
+enable_audio = "true"
+volume = "100"
+shared_texture_enabled = "false"
+resolution = "-2"

@@ -70,3 +70,10 @@ system/**
 {{- if and (not .enableAgentWidget) (not .enableDisplayWidget) }}
 .config/quickshell/caelestia/modules/bar/popouts/Content.qml
 {{- end }}
+
+{{- if not .enableWaywallen }}
+.config/caelestia/scripts/waywallen-theme-sync.py
+.config/quickshell/caelestia/modules/launcher/**
+.config/waywallen/**
+.local/bin/waywallen-switch
+{{- end }}

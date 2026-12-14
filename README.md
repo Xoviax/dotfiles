@@ -24,7 +24,8 @@
 | **Display Widget** | Native Material 3 bar `DisplayPopout.qml` + floating **Arrange** overlay (`DisplayArrange.qml` with drag-and-snap spatial canvas for 2–4+ screens, `Align row`, bezel-based orientation markers), multi-external laptop (`Extend / Mirror / Laptop / External`) & desktop (`Solo / Enable all / Mirror`) modes, smooth backlight + DDC/CI brightness, resolution/Hz, scale presets, **Smart Bar Fallback** (`BarWrapper.qml`), and automatic per-topology EDID memory & unplug safety daemon (`display-profiles.py`) *(gated by `enableDisplayWidget`)* | Standard Plasma display settings |
 | **Agent Widget** | Bespoke Material 3 **Antigravity / Gemini** bar icon (circular 5h quota ring) + hover popout (`AntigravityPopout.qml`: Gemini 5h/weekly bars & reset countdowns, compact Claude/GPT row, ★ Favourites, expandable Recent Chats, `New agy` / `Continue` launchers) | — |
 | **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
-| **Color Engine** | Dynamic Material 3 from active wallpaper (`caelestia-cli`) | Static Catppuccin Mocha (isolated) |
+| **Color Engine** | Dynamic Material 3 from active static or Waywallen live wallpaper (`caelestia-cli` + `waywallen-theme-sync.py`) | Static Catppuccin Mocha (isolated) |
+| **Live Wallpapers** | **Waywallen** + `open-wallpaper-engine` (interactive Steam Wallpaper Engine Scenes, Web, Video, 3D glTF on Hyprland `wlr-layer-shell` with Vulkan DMA-BUF, auto-pause on fullscreen/GameMode/lock/battery) integrated into Caelestia's wallpaper switcher via a live preview card (`Waywallen Live`) + dedicated **`Waywallen`** button *(gated by `enableWaywallen`)* | Standard Plasma wallpaper |
 | **Terminal** | Kitty (`launch-kitty.sh` + live `sequences.txt` + Caelestia ASCII `fastfetch` + NVIDIA wake palette restore on `sandalphon`) | Kitty (`mocha.conf`) |
 | **File Manager** | Nautilus (auto-linked dynamic `gtk-4.0/gtk.css` + dynamic Material 3 Papirus folder icons via `sync-nautilus-icons.py`) | Dolphin + Plasma/Catppuccin GTK4 restored on login |
 | **VPN** | Private Internet Access (`pia-vpn.sh` event-driven server region & protocol sync into Caelestia's VPN panel) | PIA Desktop client |
@@ -45,7 +46,7 @@ This repo uses [`.chezmoi.toml.tmpl`](.chezmoi.toml.tmpl) and [`.chezmoiignore`]
   - **Laptop — `camael`** (`isLaptop = true`, MSI GE75 Raider 9SE): Hybrid Intel UHD 630 + RTX 2060 `AQ_DRM_DEVICES` resolver, `codium` editor, SteelSeries per-key RGB cycler (`msi-rgb-cycle`, `XF86Launch3` hardware button, live wallpaper preview hook), PipeWire/ALSA headphone mixer fix (`analog-output-headphones.conf`), extra aesthetics/zoom/theme menu binds, `eDP-1` primary SDDM.
   - **Other hosts** (`profile = "generic"`): Prompts once during `chezmoi init` (`generic` / `desktop` / `laptop`), defaulting safely to shared Caelestia + Omarchy configs without deploying hardware-specific monitor/RGB rules.
 - **Per-machine feature flags** in `~/.config/chezmoi/chezmoi.toml`:
-  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableDisplayWidget`, `enableMsiRgb`, `enableHyteY70`.
+  `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableDisplayWidget`, `enableWaywallen`, `enableMsiRgb`, `enableHyteY70`.
 - **Version-proof Quickshell overlay**: [`sync-quickshell-overlay.sh`](dot_config/caelestia/scripts/executable_sync-quickshell-overlay.sh) (run automatically via [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) and the shared pacman PostTransaction hook [`99-caelestia-sync-overlay.hook`](system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook)) mirrors `/etc/xdg/quickshell/caelestia/` around tracked overrides so `shell.qml` and upstream symlinks stay synced automatically across every `caelestia-shell` upgrade.
 
 ### Common Sync Workflows
@@ -160,7 +161,22 @@ chezmoi apply
   systemctl --user enable msi-rgb-restore.service
   ```
 
-### 4. Verify & Reboot
+### 4. Optional: Live Wallpapers (Waywallen + Wallpaper Engine)
+Install `waywallen-bin` (fixing the AUR AppImage directory permissions if needed) and extract the `open-wallpaper-engine` plugin from [waywallen/open-wallpaper-engine releases](https://github.com/waywallen/open-wallpaper-engine/releases):
+```bash
+paru -S --needed waywallen-bin
+sudo chmod -R a+rX /opt/waywallen-bin/usr
+mkdir -p ~/.local/share/waywallen/plugins/org.waywallen.open-wallpaper-engine
+# Download & unzip open-wallpaper-engine-*-linux-x86_64.zip into that directory, then:
+chezmoi apply
+# Optional: backfill Waywallen Date Added timestamps from Steam Workshop ACF:
+~/.config/caelestia/scripts/waywallen-theme-sync.py backfill-dates
+```
+- Selecting **`Waywallen Live`** in Caelestia's wallpaper switcher hides Caelestia's static layer and resumes Waywallen; selecting any static wallpaper stops Waywallen (`0% GPU`) and restores Caelestia's static layer.
+- Changing wallpapers inside Waywallen automatically refreshes the `Waywallen Live` card (with full PangoCairo Unicode/CJK support) and updates Caelestia's Material 3 color scheme.
+- On `camael`, `config.toml` defaults to `on_battery = "pause"` to preserve laptop battery life.
+
+### 5. Verify & Reboot
 ```bash
 Hyprland --verify-config
 sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/caelestia-locklike

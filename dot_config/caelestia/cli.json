@@ -13,5 +13,8 @@
         "enableWarp": false,
         "enableCava": true,
         "postHook": "/home/xoviax/.config/caelestia/scripts/sync-sddm.sh"
+    },
+    "wallpaper": {
+        "postHook": "/home/xoviax/.config/caelestia/scripts/waywallen-theme-sync.py on-wallpaper"
     }
 }
