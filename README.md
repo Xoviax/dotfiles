@@ -163,12 +163,10 @@ chezmoi apply
   ```
 
 ### 4. Optional: Live Wallpapers (Waywallen + Wallpaper Engine)
-Install `waywallen-bin` (fixing the AUR AppImage directory permissions if needed) and extract the `open-wallpaper-engine` plugin from [waywallen/open-wallpaper-engine releases](https://github.com/waywallen/open-wallpaper-engine/releases):
+Install `waywallen-bin` (fixing the AUR AppImage directory permissions if needed) and run `chezmoi apply` — [`run_after_install-waywallen-plugin.sh.tmpl`](run_after_install-waywallen-plugin.sh.tmpl) automatically downloads and installs the latest [`open-wallpaper-engine`](https://github.com/waywallen/open-wallpaper-engine/releases) plugin:
 ```bash
 paru -S --needed waywallen-bin
 sudo chmod -R a+rX /opt/waywallen-bin/usr
-mkdir -p ~/.local/share/waywallen/plugins/org.waywallen.open-wallpaper-engine
-# Download & unzip open-wallpaper-engine-*-linux-x86_64.zip into that directory, then:
 chezmoi apply
 # Optional: backfill Waywallen Date Added timestamps from Steam Workshop ACF:
 ~/.config/caelestia/scripts/waywallen-theme-sync.py backfill-dates

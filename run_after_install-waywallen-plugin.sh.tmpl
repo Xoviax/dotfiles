@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Auto-install the open-wallpaper-engine plugin for Waywallen when Waywallen is installed
+# and the plugin is not yet present (keeps the 163 MB binary archive out of git).
+
+set -euo pipefail
+
+{{- if not .enableWaywallen }}
+exit 0
+{{- end }}
+
+command -v waywallen >/dev/null 2>&1 || exit 0
+
+PLUGIN_DIR="{{ .chezmoi.homeDir }}/.local/share/waywallen/plugins/org.waywallen.open-wallpaper-engine"
+[[ -f "$PLUGIN_DIR/plugin.toml" ]] && exit 0
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+    x86_64|aarch64) ;;
+    *)
+        echo "[waywallen-plugin] Unsupported arch '$ARCH'; skipping open-wallpaper-engine install." >&2
+        exit 0
+        ;;
+esac
+
+FALLBACK_VER="0.4.2"
+URL=""
+if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    URL="$(curl -fsSL --max-time 8 https://api.github.com/repos/waywallen/open-wallpaper-engine/releases/latest 2>/dev/null \
+        | python3 -c "import sys,json; d=json.load(sys.stdin); print(next((a['browser_download_url'] for a in d.get('assets',[]) if a['name'].startswith('open-wallpaper-engine-') and a['name'].endswith('-linux-${ARCH}.zip')), ''))" 2>/dev/null || true)"
+fi
+if [[ -z "$URL" ]]; then
+    URL="https://github.com/waywallen/open-wallpaper-engine/releases/download/v${FALLBACK_VER}/open-wallpaper-engine-${FALLBACK_VER}-linux-${ARCH}.zip"
+fi
+
+if ! command -v curl >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
+    echo "[waywallen-plugin] Missing curl or unzip; install both and re-run chezmoi apply." >&2
+    exit 0
+fi
+
+TMP_ZIP="$(mktemp --suffix=.zip /tmp/open-wallpaper-engine.XXXXXX)"
+trap 'rm -f "$TMP_ZIP"' EXIT
+
+echo "[waywallen-plugin] Downloading open-wallpaper-engine from $URL ..."
+if ! curl -fSL "$URL" -o "$TMP_ZIP"; then
+    echo "[waywallen-plugin] Download failed (offline?); re-run chezmoi apply later to install." >&2
+    exit 0
+fi
+
+mkdir -p "$PLUGIN_DIR"
+unzip -o -q "$TMP_ZIP" -d "$PLUGIN_DIR"
+chmod +x "$PLUGIN_DIR/bin/owe-scene" "$PLUGIN_DIR/bin/weweb/owe-web" 2>/dev/null || true
+echo "[waywallen-plugin] Installed open-wallpaper-engine into $PLUGIN_DIR."
