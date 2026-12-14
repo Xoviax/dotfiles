@@ -16,8 +16,8 @@ THEME_SRC="$TARGET_HOME/.local/share/sddm-themes/caelestia-locklike"
 THEME_DST="/usr/share/sddm/themes/caelestia-locklike"
 STATE_DIR="/var/lib/caelestia-sddm"
 
-echo "==> [1/5] Installing sddm package..."
-pacman -S --needed --noconfirm sddm
+echo "==> [1/5] Installing sddm + Qt6 Multimedia packages..."
+pacman -S --needed --noconfirm sddm qt6-multimedia qt6-multimedia-ffmpeg
 
 echo "==> [2/5] Installing Caelestia Locklike SDDM theme to $THEME_DST..."
 mkdir -p "$THEME_DST"

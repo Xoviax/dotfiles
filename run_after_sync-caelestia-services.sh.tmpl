@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Automatically keep SDDM theme, Waywallen permissions/daemon/watcher, and ClipSync
+# in sync on every `chezmoi update` / `chezmoi init --apply` (including factory resets).
+
+set -euo pipefail
+
+HOME_DIR="{{ .chezmoi.homeDir }}"
+SCRIPTS="$HOME_DIR/.config/caelestia/scripts"
+THEME_SRC="$HOME_DIR/.local/share/sddm-themes/caelestia-locklike"
+THEME_DST="/usr/share/sddm/themes/caelestia-locklike"
+
+can_sudo() {
+    sudo -n true 2>/dev/null || [[ -t 0 ]]
+}
+
+# 1. Auto-fix waywallen-bin AUR 700 root:root packaging bug if present
+if [[ -d /opt/waywallen-bin/usr && ! -r /opt/waywallen-bin/usr ]]; then
+    if can_sudo; then
+        echo "[caelestia-sync] Fixing /opt/waywallen-bin/usr permissions..."
+        sudo chmod -R a+rX /opt/waywallen-bin/usr || true
+    else
+        echo "[caelestia-sync] Note: run 'sudo chmod -R a+rX /opt/waywallen-bin/usr' to fix waywallen-bin permissions." >&2
+    fi
+fi
+
+# 2. Keep system SDDM theme Main.qml + Qt6 Multimedia deps synced (only prompts sudo if out of date)
+if [[ -d "$THEME_DST" && -f "$THEME_SRC/Main.qml" ]]; then
+    NEED_SDDM_SYNC=0
+    if ! cmp -s "$THEME_SRC/Main.qml" "$THEME_DST/Main.qml" 2>/dev/null; then
+        NEED_SDDM_SYNC=1
+    fi
+    NEED_QT_MM=0
+    if command -v pacman >/dev/null 2>&1; then
+        if ! pacman -Qq qt6-multimedia qt6-multimedia-ffmpeg >/dev/null 2>&1; then
+            NEED_QT_MM=1
+        fi
+    fi
+
+    if [[ "$NEED_QT_MM" -eq 1 || "$NEED_SDDM_SYNC" -eq 1 ]]; then
+        if can_sudo; then
+            if [[ "$NEED_QT_MM" -eq 1 ]]; then
+                echo "[caelestia-sync] Installing qt6-multimedia + qt6-multimedia-ffmpeg for SDDM video support..."
+                sudo pacman -S --needed --noconfirm qt6-multimedia qt6-multimedia-ffmpeg || true
+            fi
+            if [[ "$NEED_SDDM_SYNC" -eq 1 ]]; then
+                echo "[caelestia-sync] Updating $THEME_DST/Main.qml..."
+                sudo cp -f "$THEME_SRC/Main.qml" "$THEME_DST/Main.qml"
+                sudo chmod 644 "$THEME_DST/Main.qml"
+            fi
+        else
+            [[ "$NEED_QT_MM" -eq 1 ]] && echo "[caelestia-sync] Note: install qt6-multimedia qt6-multimedia-ffmpeg for SDDM video support." >&2
+            [[ "$NEED_SDDM_SYNC" -eq 1 ]] && echo "[caelestia-sync] Note: run 'sudo cp $THEME_SRC/Main.qml $THEME_DST/Main.qml' to update SDDM." >&2
+        fi
+    fi
+fi
+
+# 3. Inside a live Hyprland session, keep background daemons & SDDM media state fresh
+if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+{{- if .enableWaywallen }}
+    if command -v waywallen >/dev/null 2>&1 && [[ -x "$SCRIPTS/waywallen-theme-sync.py" ]]; then
+        # Start Waywallen daemon if not running yet
+        if ! pgrep -x waywallen >/dev/null 2>&1; then
+            setsid -f waywallen --display-backend layer-shell --no-ui >/dev/null 2>&1 || true
+            sleep 1
+        fi
+
+        # Restart watcher cleanly so script updates take effect immediately without rebooting
+        python3 - <<'PY' 2>/dev/null || true
+import os, signal, subprocess
+for line in subprocess.check_output(["ps", "-eo", "pid,args"], text=True).splitlines()[1:]:
+    parts = line.strip().split(None, 1)
+    if len(parts) == 2 and parts[0].isdigit():
+        pid, cmd = int(parts[0]), parts[1]
+        if pid != os.getpid() and "waywallen-theme-sync.py" in cmd and "watch" in cmd and cmd.startswith("python3"):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+PY
+        sleep 0.3
+        "$SCRIPTS/waywallen-theme-sync.py" sync --force >/dev/null 2>&1 || true
+        setsid -f "$SCRIPTS/waywallen-theme-sync.py" watch >/dev/null 2>&1 || true
+    elif [[ -x "$SCRIPTS/sync-sddm.sh" ]]; then
+        "$SCRIPTS/sync-sddm.sh" >/dev/null 2>&1 || true
+    fi
+{{- else }}
+    if [[ -x "$SCRIPTS/sync-sddm.sh" ]]; then
+        "$SCRIPTS/sync-sddm.sh" >/dev/null 2>&1 || true
+    fi
+{{- end }}
+
+{{- if .enableClipSync }}
+    if [[ -f "$HOME_DIR/.config/caelestia/clipsync.key" && -x "$SCRIPTS/clipsync.py" ]]; then
+        setsid -f "$SCRIPTS/clipsync.py" daemon >/dev/null 2>&1 || true
+    fi
+{{- end }}
+fi
