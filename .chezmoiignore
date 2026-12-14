@@ -39,7 +39,6 @@ system/**
 .config/systemd/user/msi-rgb-*
 .config/uwsm/env-hyprland
 .local/bin/msi-rgb-*
-.p10k.zsh
 {{- end }}
 
 {{- if not .enableSwappy }}
