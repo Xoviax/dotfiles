@@ -23,11 +23,14 @@ Item {
     readonly property string monoFont: (typeof config !== "undefined" && config.MonoFont) ? config.MonoFont : "JetBrainsMono Nerd Font"
 
     // Strict single-primary monitor detection with deadlock-proof fallback:
-    // - Only DP-3 (Samsung Odyssey G5, 2560x1440) renders the wallpaper & login UI.
-    // - BenQ (HDMI-A-1), LG (DP-2), and HYTE Y70 (DP-1) stay strictly secondary.
-    // - If DP-3 is physically disconnected (no screen claims primary within 1.5s),
-    //   SDDM's fallback primaryScreen promotes itself so you can never be locked out.
-    readonly property bool isTargetPrimary: Screen.name === primaryConnector || (width === primaryW && height === primaryH)
+    // - Match strictly by Screen.name when exposed (Wayland/KWin always sets Screen.name, e.g. DP-3 or eDP-1),
+    //   preventing same-resolution secondary screens (like a 1080p HDMI monitor on camael) from matching primary.
+    // - Only fall back to resolution matching if Screen.name is empty.
+    // - If the target primary is off/disconnected (e.g. camael in external-only mode),
+    //   SDDM's fallback primaryScreen promotes itself within 600ms so you can never be locked out.
+    readonly property bool isTargetPrimary: (Screen.name && Screen.name.length > 0)
+        ? (Screen.name === primaryConnector)
+        : (width === primaryW && height === primaryH)
     readonly property bool isTestWindow: (typeof sddm === "undefined") || (width === 800 && height === 800)
     property bool fallbackPrimary: false
     readonly property bool isPrimaryMonitor: isTargetPrimary || isTestWindow || fallbackPrimary
@@ -191,12 +194,13 @@ Item {
 
     Timer {
         id: fallbackPrimaryTimer
-        interval: 1500
+        interval: 600
         running: !root.isTargetPrimary && !root.isTestWindow
         repeat: false
         onTriggered: {
             if (!root.primaryWasSeenRecently() && typeof primaryScreen !== "undefined" && primaryScreen === true) {
                 root.fallbackPrimary = true;
+                root.markPrimaryAlive();
                 root.forceActiveFocus();
             }
         }
