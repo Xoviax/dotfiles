@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = caelestia-shell
+Target = caelestia-shell-git
+
+[Action]
+Description = Syncing user Caelestia Quickshell overlay with upgraded upstream files...
+When = PostTransaction
+Exec = /usr/bin/bash -c 'for s in /home/*/.config/caelestia/scripts/sync-quickshell-overlay.sh; do [ -x "$s" ] && "$s" "${s%/.config/caelestia/scripts/sync-quickshell-overlay.sh}/.config/quickshell/caelestia"; done'

@@ -46,7 +46,7 @@ This repo uses [`.chezmoi.toml.tmpl`](.chezmoi.toml.tmpl) and [`.chezmoiignore`]
   - **Other hosts** (`profile = "generic"`): Prompts once during `chezmoi init` (`generic` / `desktop` / `laptop`), defaulting safely to shared Caelestia + Omarchy configs without deploying hardware-specific monitor/RGB rules.
 - **Per-machine feature flags** in `~/.config/chezmoi/chezmoi.toml`:
   `enableSwappy`, `enableMiniNotch`, `enablePiaVpn`, `enableAgentWidget`, `enableDisplayWidget`, `enableMsiRgb`, `enableHyteY70`.
-- **Version-proof Quickshell overlay**: [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) mirrors each machine's installed `/etc/xdg/quickshell/caelestia/` around tracked overrides (like `StatusIcons.qml`), so overlays survive `caelestia-shell` version differences and package upgrades cleanly.
+- **Version-proof Quickshell overlay**: [`sync-quickshell-overlay.sh`](dot_config/caelestia/scripts/executable_sync-quickshell-overlay.sh) (run automatically via [`run_after_sync-quickshell-overlay.sh.tmpl`](run_after_sync-quickshell-overlay.sh.tmpl) and the shared pacman PostTransaction hook [`99-caelestia-sync-overlay.hook`](system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook)) mirrors `/etc/xdg/quickshell/caelestia/` around tracked overrides so `shell.qml` and upstream symlinks stay synced automatically across every `caelestia-shell` upgrade.
 
 ### Common Sync Workflows
 ```bash
@@ -137,15 +137,17 @@ chezmoi apply
 ```
 
 ### 3. Install Wayland Caelestia SDDM & System Units
-- **Desktop (`sandalphon` — Wayland SDDM + NVIDIA Early KMS):**
+- **Desktop (`sandalphon` — Wayland SDDM + NVIDIA Early KMS + Caelestia overlay sync hook):**
   ```bash
   sudo ~/.local/share/sddm-themes/caelestia-locklike/install-system.sh
+  sudo install -Dm644 ~/.local/share/chezmoi/system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook /etc/pacman.d/hooks/99-caelestia-sync-overlay.hook
   systemctl --user daemon-reload
   systemctl --user enable --now caelestia-sddm-sync.path
   ```
-- **Laptop (`camael` — Wayland SDDM + MSI RGB udev/hwdb/pacman hook + NVIDIA S3 HDMI fix):**
+- **Laptop (`camael` — Wayland SDDM + MSI RGB udev/hwdb/pacman hooks + NVIDIA S3 HDMI fix):**
   ```bash
   sudo ~/.local/share/chezmoi/system/camael/install-sddm.sh
+  sudo install -Dm644 ~/.local/share/chezmoi/system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook /etc/pacman.d/hooks/99-caelestia-sync-overlay.hook
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/modprobe.d/nvidia-suspend.conf /etc/modprobe.d/nvidia-suspend.conf
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/rules.d/99-msi-rgb.rules /etc/udev/rules.d/99-msi-rgb.rules
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/hwdb.d/99-msi-steelseries.hwdb /etc/udev/hwdb.d/99-msi-steelseries.hwdb
