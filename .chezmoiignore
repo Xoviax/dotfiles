@@ -63,6 +63,7 @@ system/**
 .config/caelestia/scripts/display-profiles.py
 .config/quickshell/caelestia/modules/bar/BarWrapper.qml
 .config/quickshell/caelestia/modules/bar/popouts/DisplayPopout.qml
+.config/quickshell/caelestia/modules/nexus/pages/CustomDisplayPage.qml
 .config/quickshell/caelestia/services/DisplayArrange.qml
 {{- end }}
 

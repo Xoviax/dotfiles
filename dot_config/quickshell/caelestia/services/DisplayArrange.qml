@@ -133,10 +133,10 @@ Singleton {
                     maxW = Math.max(maxW, w);
                     maxH = Math.max(maxH, h);
                 }
-                const spanW = Math.max(1, (maxX - minX) + maxW * 0.65);
-                const spanH = Math.max(1, (maxY - minY) + maxH * 0.65);
+                const spanW = Math.max(1, (maxX - minX) + maxW * 0.5);
+                const spanH = Math.max(1, (maxY - minY) + maxH * 0.5);
                 const canvasW = Math.max(400, canvas.width - 36);
-                const canvasH = Math.max(220, canvas.height - 36);
+                const canvasH = Math.max(260, canvas.height - 36);
                 arrangeScale = Math.min(canvasW / spanW, canvasH / spanH);
 
                 const contentW = (maxX - minX) * arrangeScale;
@@ -470,8 +470,8 @@ Singleton {
                 id: card
 
                 anchors.centerIn: parent
-                width: Math.min(parent.width - 80, 740)
-                height: Math.min(parent.height - 80, 460)
+                width: Math.min(parent.width - 80, 1080)
+                height: Math.min(parent.height - 80, 680)
                 radius: Tokens.rounding.extraLarge
                 color: Colours.tPalette.m3surface
                 border.width: 1

@@ -28,7 +28,7 @@
             },
 {{- if .enableDisplayWidget }}
             {
-                "enabled": true,
+                "enabled": {{ .isLaptop }},
                 "id": "display"
             },
 {{- end }}
