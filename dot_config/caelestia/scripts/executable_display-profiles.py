@@ -36,7 +36,21 @@ from pathlib import Path
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "caelestia"
 PROFILES_PATH = STATE_DIR / "display-profiles.json"
 LAYOUT_LUA_PATH = STATE_DIR / "display-layout.lua"
+SDDM_STATE_DIR = Path("/var/lib/caelestia-sddm")
+SDDM_KWIN_PATH = SDDM_STATE_DIR / "kwinoutputconfig.json"
+USER_KWIN_PATH = Path.home() / ".config" / "kwinoutputconfig.json"
 LOCK_PATH = Path("/tmp/caelestia-display-profiles-watch.lock")
+
+HYPR_TO_KWIN_TRANSFORM = {
+    0: "Normal",
+    1: "Rotated90",
+    2: "Rotated180",
+    3: "Rotated270",
+    4: "Flipped",
+    5: "Flipped90",
+    6: "Flipped180",
+    7: "Flipped270",
+}
 APPLYING_MARK = Path("/tmp/caelestia-display-profiles.applying")
 
 
@@ -301,6 +315,129 @@ def compute_laptop_workspace_plan(all_monitors: list[dict]) -> dict[int, tuple[s
     return plan
 
 
+def sync_sddm_kwin_layout(monitors: list[dict] | None = None) -> None:
+    """Sync live Hyprland monitor positions, rotations, scales, and enabled state into
+    /var/lib/caelestia-sddm/kwinoutputconfig.json (symlinked from /var/lib/sddm/.config/)
+    so SDDM's kwin_wayland login screen matches your Hyprland display arrangement 1:1."""
+    if not SDDM_STATE_DIR.is_dir() or not os.access(SDDM_STATE_DIR, os.W_OK):
+        return
+    live = monitors if monitors is not None else hyprctl_json("monitors", "all")
+    if not live:
+        return
+
+    src_path = SDDM_KWIN_PATH if SDDM_KWIN_PATH.is_file() else USER_KWIN_PATH
+    if not src_path.is_file():
+        return
+    try:
+        doc = json.loads(src_path.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(doc, list):
+        return
+
+    outputs_block = next((b for b in doc if isinstance(b, dict) and b.get("name") == "outputs"), None)
+    setups_block = next((b for b in doc if isinstance(b, dict) and b.get("name") == "setups"), None)
+    if not outputs_block or not setups_block:
+        return
+    outputs_data = outputs_block.get("data")
+    setups_data = setups_block.get("data")
+    if not isinstance(outputs_data, list) or not isinstance(setups_data, list):
+        return
+
+    live_by_name = {m["name"]: m for m in live if m.get("name")}
+    num_to_name = {str(m["id"]): m["name"] for m in live if "id" in m and m.get("name")}
+
+    # Map connectorName -> (outputIndex, uuid) and update per-output scale/transform
+    conn_to_idx: dict[str, int] = {}
+    conn_to_uuid: dict[str, str] = {}
+    for idx, out in enumerate(outputs_data):
+        if not isinstance(out, dict):
+            continue
+        cname = str(out.get("connectorName") or "")
+        if not cname:
+            continue
+        conn_to_idx[cname] = idx
+        if out.get("uuid"):
+            conn_to_uuid[cname] = str(out["uuid"])
+        m = live_by_name.get(cname)
+        if m:
+            out["scale"] = round(float(m.get("scale") or 1.0), 4)
+            t = int(m.get("transform") or 0)
+            out["transform"] = HYPR_TO_KWIN_TRANSFORM.get(t, "Normal")
+
+    matched_indices = {conn_to_idx[name] for name in live_by_name if name in conn_to_idx}
+    if not matched_indices:
+        return
+
+    # Determine priority order: eDP-* first (laptop), DP-3 first (desktop), else x-sorted enabled
+    enabled_names = [
+        name for name, m in live_by_name.items()
+        if name in conn_to_idx and not m.get("disabled", False)
+    ]
+    enabled_names.sort(
+        key=lambda n: (
+            0 if n.startswith("eDP") else (1 if n == "DP-3" else 2),
+            int(live_by_name[n].get("x") or 0),
+            n,
+        )
+    )
+    priority_map = {name: i + 1 for i, name in enumerate(enabled_names)}
+
+    new_setup_outputs = []
+    for name in sorted(matched_indices, key=lambda i: i):
+        # Find connector name for this outputIndex
+        cname = next((k for k, v in conn_to_idx.items() if v == name), "")
+        m = live_by_name.get(cname)
+        if not m:
+            continue
+        disabled = bool(m.get("disabled", False))
+        mirror_ref = str(m.get("mirrorOf") or "none")
+        rep_src = ""
+        if mirror_ref != "none":
+            target_name = num_to_name.get(mirror_ref, mirror_ref)
+            rep_src = conn_to_uuid.get(target_name, "")
+        new_setup_outputs.append({
+            "enabled": not disabled,
+            "outputIndex": name,
+            "position": {
+                "x": int(m.get("x") or 0),
+                "y": int(m.get("y") or 0),
+            },
+            "priority": priority_map.get(cname, 0) if not disabled else 0,
+            "replicationSource": rep_src,
+        })
+
+    # Update matching setup in setups_data (lidClosed == false, same set of outputIndex)
+    updated_setup = False
+    for setup in setups_data:
+        if not isinstance(setup, dict) or setup.get("lidClosed"):
+            continue
+        s_outs = setup.get("outputs")
+        if not isinstance(s_outs, list):
+            continue
+        s_indices = {int(o.get("outputIndex", -1)) for o in s_outs if isinstance(o, dict)}
+        if s_indices == matched_indices:
+            setup["outputs"] = new_setup_outputs
+            updated_setup = True
+            break
+
+    if not updated_setup:
+        setups_data.insert(0, {"lidClosed": False, "outputs": new_setup_outputs})
+
+    fd, tmp_path = tempfile.mkstemp(dir=str(SDDM_STATE_DIR), prefix=".kwinoutputconfig.", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=4)
+            f.write("\n")
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, SDDM_KWIN_PATH)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
 def write_layout_lua(monitors: list[dict] | None = None) -> None:
     """Persist the active laptop monitor + workspace layout as a Lua snippet loaded by
     hypr-user.lua so Hyprland config reloads (variant/scheme/wallpaper changes, hyprctl reload)
@@ -421,6 +558,7 @@ def cmd_save() -> int:
     save_store(store)
     sync_laptop_workspaces(monitors)
     write_layout_lua(monitors)
+    sync_sddm_kwin_layout(monitors)
     return 0
 
 
@@ -492,6 +630,7 @@ def cmd_apply(silent: bool = False) -> int:
 
     if state_matches_profile(monitors, saved_list, id_map):
         sync_laptop_workspaces(monitors)
+        sync_sddm_kwin_layout(monitors)
         return 0
 
     # Enable target monitors FIRST, disable others SECOND (never drop to 0 active outputs mid-switch)
@@ -531,7 +670,9 @@ def cmd_apply(silent: bool = False) -> int:
     ok = hyprctl_eval("; ".join(calls))
     if ok:
         time.sleep(0.25)
-        sync_laptop_workspaces()
+        fresh = hyprctl_json("monitors", "all")
+        sync_laptop_workspaces(fresh)
+        sync_sddm_kwin_layout(fresh)
     if ok and not silent:
         active_names = [id_to_name[s["id"]] for s in enabled_in_profile]
         toast("Display profile restored", f"Active: {', '.join(active_names)}", "monitor")
@@ -568,6 +709,7 @@ def cmd_reset() -> int:
         fresh = hyprctl_json("monitors", "all")
         sync_laptop_workspaces(fresh)
         write_layout_lua(fresh)
+        sync_sddm_kwin_layout(fresh)
     toast("Display layout reset", "Cleared saved setup for these displays", "restart_alt")
     return 0
 
@@ -700,7 +842,9 @@ def main() -> int:
     if cmd == "status":
         return cmd_status()
     if cmd == "workspaces":
-        return 0 if sync_laptop_workspaces() else 0
+        sync_laptop_workspaces()
+        sync_sddm_kwin_layout()
+        return 0
     if cmd == "watch":
         return cmd_watch()
 

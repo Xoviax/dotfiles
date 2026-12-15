@@ -34,8 +34,9 @@ su - "$TARGET_USER" -c "caelestia scheme set -n dynamic >/dev/null 2>&1 || true;
 echo "==> [3/5] Syncing 4-monitor KWin layout to SDDM Wayland..."
 if [[ -f "$TARGET_HOME/.config/kwinoutputconfig.json" ]]; then
     install -d -o sddm -g sddm -m 755 /var/lib/sddm/.config
-    install -o sddm -g sddm -m 644 "$TARGET_HOME/.config/kwinoutputconfig.json" /var/lib/sddm/.config/kwinoutputconfig.json
-    echo "    Copied kwinoutputconfig.json to /var/lib/sddm/.config/"
+    install -o "$TARGET_USER" -g sddm -m 644 "$TARGET_HOME/.config/kwinoutputconfig.json" "$STATE_DIR/kwinoutputconfig.json"
+    ln -sfn "$STATE_DIR/kwinoutputconfig.json" /var/lib/sddm/.config/kwinoutputconfig.json
+    echo "    Linked /var/lib/sddm/.config/kwinoutputconfig.json -> $STATE_DIR/kwinoutputconfig.json"
 else
     echo "    Note: $TARGET_HOME/.config/kwinoutputconfig.json not found; KWin will auto-detect outputs."
 fi

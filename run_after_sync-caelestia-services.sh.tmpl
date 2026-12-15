@@ -52,6 +52,32 @@ if [[ -d "$THEME_DST" && -f "$THEME_SRC/Main.qml" ]]; then
             [[ "$NEED_SDDM_SYNC" -eq 1 ]] && echo "[caelestia-sync] Note: run 'sudo cp $THEME_SRC/Main.qml $THEME_DST/Main.qml' to update SDDM." >&2
         fi
     fi
+
+    # Symlink /var/lib/sddm/.config/kwinoutputconfig.json -> /var/lib/caelestia-sddm/kwinoutputconfig.json
+    # so Hyprland display arrangement changes sync into SDDM's kwin_wayland without sudo
+    SDDM_KWIN_LINK="/var/lib/sddm/.config/kwinoutputconfig.json"
+    SDDM_KWIN_TARGET="/var/lib/caelestia-sddm/kwinoutputconfig.json"
+    if [[ -d /var/lib/caelestia-sddm ]]; then
+        if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && -x "$SCRIPTS/display-profiles.py" ]]; then
+            "$SCRIPTS/display-profiles.py" workspaces >/dev/null 2>&1 || true
+        fi
+        if [[ ! -f "$SDDM_KWIN_TARGET" && -f "$HOME_DIR/.config/kwinoutputconfig.json" ]]; then
+            cp -f "$HOME_DIR/.config/kwinoutputconfig.json" "$SDDM_KWIN_TARGET" 2>/dev/null || true
+            chmod 644 "$SDDM_KWIN_TARGET" 2>/dev/null || true
+        fi
+        if [[ -f "$SDDM_KWIN_TARGET" ]]; then
+            CURRENT_LINK="$(sudo -n readlink "$SDDM_KWIN_LINK" 2>/dev/null || readlink "$SDDM_KWIN_LINK" 2>/dev/null || true)"
+            if [[ "$CURRENT_LINK" != "$SDDM_KWIN_TARGET" ]]; then
+                if can_sudo; then
+                    echo "[caelestia-sync] Linking SDDM KWin display layout to $SDDM_KWIN_TARGET..."
+                    sudo install -d -o sddm -g sddm -m 755 /var/lib/sddm/.config
+                    sudo ln -sfn "$SDDM_KWIN_TARGET" "$SDDM_KWIN_LINK"
+                else
+                    echo "[caelestia-sync] Note: run 'sudo ln -sfn $SDDM_KWIN_TARGET $SDDM_KWIN_LINK' to sync display layout to SDDM." >&2
+                fi
+            fi
+        fi
+    fi
 fi
 
 # 3. Inside a live Hyprland session, keep background daemons & SDDM media state fresh

@@ -35,8 +35,9 @@ su - "$TARGET_USER" -c "$TARGET_HOME/.config/caelestia/scripts/sync-sddm.sh"
 
 if [[ -f "$TARGET_HOME/.config/kwinoutputconfig.json" ]]; then
     install -d -o sddm -g sddm -m 755 /var/lib/sddm/.config
-    install -o sddm -g sddm -m 644 "$TARGET_HOME/.config/kwinoutputconfig.json" /var/lib/sddm/.config/kwinoutputconfig.json
-    echo "    Copied kwinoutputconfig.json to /var/lib/sddm/.config/"
+    install -o "$TARGET_USER" -g sddm -m 644 "$TARGET_HOME/.config/kwinoutputconfig.json" "$STATE_DIR/kwinoutputconfig.json"
+    ln -sfn "$STATE_DIR/kwinoutputconfig.json" /var/lib/sddm/.config/kwinoutputconfig.json
+    echo "    Linked /var/lib/sddm/.config/kwinoutputconfig.json -> $STATE_DIR/kwinoutputconfig.json"
 fi
 
 echo "==> [4/5] Configuring SDDM for Wayland (kwin_wayland) + caelestia-locklike..."

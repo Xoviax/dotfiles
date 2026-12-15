@@ -22,18 +22,35 @@ Item {
     readonly property string iconFont: (typeof config !== "undefined" && config.IconFont) ? config.IconFont : "Material Symbols Rounded"
     readonly property string monoFont: (typeof config !== "undefined" && config.MonoFont) ? config.MonoFont : "JetBrainsMono Nerd Font"
 
-    // Strict single-primary monitor detection with deadlock-proof fallback:
-    // - Match strictly by Screen.name when exposed (Wayland/KWin always sets Screen.name, e.g. DP-3 or eDP-1),
-    //   preventing same-resolution secondary screens (like a 1080p HDMI monitor on camael) from matching primary.
-    // - Only fall back to resolution matching if Screen.name is empty.
-    // - If the target primary is off/disconnected (e.g. camael in external-only mode),
-    //   SDDM's fallback primaryScreen promotes itself within 600ms so you can never be locked out.
-    readonly property bool isTargetPrimary: (Screen.name && Screen.name.length > 0)
-        ? (Screen.name === primaryConnector)
+    // Strict single-primary monitor detection using SDDM's C++ ScreenModel (NameRole = Qt.UserRole + 1):
+    // - Unlike QtQuick's `Screen.name` (which can report QGuiApplication::primaryScreen() before show()),
+    //   `screenModel` is bound directly to this view's QScreen* in C++ from microsecond zero.
+    // - Checking `Qt.application.screens` instantaneously detects whether `primaryConnector` (e.g. eDP-1 / DP-3)
+    //   is actually present, preventing secondary screens (like HDMI-A-1 on camael) from ever showing login UI
+    //   while still allowing instant takeover when camael boots in external-only mode.
+    readonly property string viewScreenName: {
+        if (typeof screenModel !== "undefined" && screenModel && screenModel.rowCount() > 0) {
+            var n = screenModel.data(screenModel.index(0, 0), Qt.UserRole + 1);
+            if (n && String(n).length > 0) return String(n);
+        }
+        return (Screen.name && Screen.name.length > 0) ? Screen.name : "";
+    }
+    readonly property bool primaryConnectorPresent: {
+        if (typeof Qt !== "undefined" && Qt.application && Qt.application.screens) {
+            for (var i = 0; i < Qt.application.screens.length; i++) {
+                if (Qt.application.screens[i].name === primaryConnector)
+                    return true;
+            }
+        }
+        return viewScreenName === primaryConnector;
+    }
+    readonly property bool isTargetPrimary: (viewScreenName.length > 0)
+        ? (viewScreenName === primaryConnector)
         : (width === primaryW && height === primaryH)
     readonly property bool isTestWindow: (typeof sddm === "undefined") || (width === 800 && height === 800)
+    readonly property bool isExternalOnlyFallback: !primaryConnectorPresent && (typeof primaryScreen !== "undefined" && primaryScreen === true)
     property bool fallbackPrimary: false
-    readonly property bool isPrimaryMonitor: isTargetPrimary || isTestWindow || fallbackPrimary
+    readonly property bool isPrimaryMonitor: isTargetPrimary || isExternalOnlyFallback || isTestWindow || fallbackPrimary
 
     onIsTargetPrimaryChanged: {
         if (isTargetPrimary) {
@@ -194,11 +211,11 @@ Item {
 
     Timer {
         id: fallbackPrimaryTimer
-        interval: 600
-        running: !root.isTargetPrimary && !root.isTestWindow
+        interval: 800
+        running: !root.isTargetPrimary && !root.primaryConnectorPresent && !root.isExternalOnlyFallback && !root.isTestWindow
         repeat: false
         onTriggered: {
-            if (!root.primaryWasSeenRecently() && typeof primaryScreen !== "undefined" && primaryScreen === true) {
+            if (!root.primaryConnectorPresent && !root.primaryWasSeenRecently()) {
                 root.fallbackPrimary = true;
                 root.markPrimaryAlive();
                 root.forceActiveFocus();
