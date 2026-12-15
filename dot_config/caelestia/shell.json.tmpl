@@ -93,9 +93,43 @@
     "sidebar": {
         "dragThreshold": 0,
         "showOnHover": false
-{{- if .enablePiaVpn }}
     },
     "utilities": {
+        "quickToggles": [
+            {
+                "enabled": true,
+                "id": "wifi"
+            },
+            {
+                "enabled": true,
+                "id": "bluetooth"
+            },
+            {
+                "enabled": true,
+                "id": "mic"
+            },
+            {
+                "enabled": true,
+                "id": "settings"
+            },
+            {
+                "enabled": true,
+                "id": "gameMode"
+            },
+            {
+                "enabled": false,
+                "id": "wallpaperPlaying"
+            },
+            {
+                "enabled": true,
+                "id": "dnd"
+            },
+            {
+                "enabled": true,
+                "id": "vpn"
+            }
+        ]
+{{- if .enablePiaVpn }},
         "vpn": {
             "enabled": false,
             "selectedProvider": "vpn-pia",
@@ -116,8 +150,6 @@
                 }
             ]
         }
-    }
-{{- else }}
-    }
 {{- end }}
+    }
 }

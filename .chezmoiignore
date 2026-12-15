@@ -73,6 +73,7 @@ system/**
 
 {{- if not .enableWaywallen }}
 .config/caelestia/scripts/waywallen-theme-sync.py
+.config/quickshell/caelestia/daemons/GameMode.qml
 .config/quickshell/caelestia/modules/launcher/**
 .config/quickshell/caelestia/modules/lock/**
 .config/waywallen/**
