@@ -54,31 +54,83 @@ Scope {
         // Active shade: "", "notifications", "toggles", or "power"
         property string activePanel: ""
         property string draggingPanel: ""
-        property real dragProgress: 0
         property bool isDragging: false
 
-        // Live progress [0..1] for each panel (tracks finger 1:1 while dragging, springs on release)
-        property real notifProgress: (isDragging && draggingPanel === "notifications")
-            ? dragProgress
-            : (activePanel === "notifications" ? 1.0 : 0.0)
-        property real togglesProgress: (isDragging && draggingPanel === "toggles")
-            ? dragProgress
-            : (activePanel === "toggles" ? 1.0 : 0.0)
-        property real powerProgress: (isDragging && draggingPanel === "power")
-            ? dragProgress
-            : (activePanel === "power" ? 1.0 : 0.0)
+        // Explicit animated progress [0..1] per panel:
+        // - During drag: animations stop and progress is updated directly 1:1 with finger.
+        // - On release / programmatic open/close: animation starts from the EXACT current
+        //   progress to target (0.0 or 1.0) — mathematically impossible to jump or flicker!
+        property real notifProgress: 0
+        property real togglesProgress: 0
+        property real powerProgress: 0
 
-        Behavior on notifProgress {
-            enabled: !(root.isDragging && root.draggingPanel === "notifications")
-            Anim { type: Anim.StandardLarge }
+        Anim {
+            id: notifAnim
+            target: root
+            property: "notifProgress"
+            type: Anim.StandardLarge
         }
-        Behavior on togglesProgress {
-            enabled: !(root.isDragging && root.draggingPanel === "toggles")
-            Anim { type: Anim.StandardLarge }
+
+        Anim {
+            id: togglesAnim
+            target: root
+            property: "togglesProgress"
+            type: Anim.StandardLarge
         }
-        Behavior on powerProgress {
-            enabled: !(root.isDragging && root.draggingPanel === "power")
-            Anim { type: Anim.StandardLarge }
+
+        Anim {
+            id: powerAnim
+            target: root
+            property: "powerProgress"
+            type: Anim.StandardLarge
+        }
+
+        function setPanelDrag(name: string, value: real): void {
+            const v = Math.max(0, Math.min(1, value));
+            if (name === "notifications") {
+                notifAnim.stop();
+                notifProgress = v;
+            } else if (name === "toggles") {
+                togglesAnim.stop();
+                togglesProgress = v;
+            } else if (name === "power") {
+                powerAnim.stop();
+                powerProgress = v;
+            }
+        }
+
+        function getPanelProgress(name: string): real {
+            if (name === "notifications") return notifProgress;
+            if (name === "toggles") return togglesProgress;
+            if (name === "power") return powerProgress;
+            return 0;
+        }
+
+        function animateToPanel(name: string): void {
+            isDragging = false;
+            draggingPanel = "";
+            activePanel = name;
+
+            notifAnim.stop();
+            notifAnim.to = (name === "notifications") ? 1.0 : 0.0;
+            if (Math.abs(notifProgress - notifAnim.to) > 0.001)
+                notifAnim.restart();
+            else
+                notifProgress = notifAnim.to;
+
+            togglesAnim.stop();
+            togglesAnim.to = (name === "toggles") ? 1.0 : 0.0;
+            if (Math.abs(togglesProgress - togglesAnim.to) > 0.001)
+                togglesAnim.restart();
+            else
+                togglesProgress = togglesAnim.to;
+
+            powerAnim.stop();
+            powerAnim.to = (name === "power") ? 1.0 : 0.0;
+            if (Math.abs(powerProgress - powerAnim.to) > 0.001)
+                powerAnim.restart();
+            else
+                powerProgress = powerAnim.to;
         }
 
         readonly property bool anyPanelVisible: notifProgress > 0.005 || togglesProgress > 0.005 || powerProgress > 0.005
@@ -175,17 +227,11 @@ Scope {
         }
 
         function closePanels(): void {
-            isDragging = false;
-            draggingPanel = "";
-            dragProgress = 0;
-            activePanel = "";
+            animateToPanel("");
         }
 
         function openPanel(name: string): void {
-            isDragging = false;
-            draggingPanel = "";
-            dragProgress = 0;
-            activePanel = name;
+            animateToPanel(name);
         }
 
         function runSessionCommand(cmd): void {
@@ -369,13 +415,13 @@ Scope {
                         if (dy > 0 && startY <= 220) {
                             mode = "open_top";
                             root.draggingPanel = (startX < root.width * 0.5) ? "notifications" : "toggles";
-                            root.dragProgress = 0;
                             root.isDragging = true;
+                            root.setPanelDrag(root.draggingPanel, 0);
                         } else if (dy < 0 && startY >= root.height - 240 && startX >= root.width * 0.12 && startX <= root.width * 0.88) {
                             mode = "open_bottom";
                             root.draggingPanel = "power";
-                            root.dragProgress = 0;
                             root.isDragging = true;
+                            root.setPanelDrag("power", 0);
                         } else {
                             mode = "ignore";
                         }
@@ -386,10 +432,10 @@ Scope {
 
                 if (mode === "open_top") {
                     const denom = Math.max(300, root.draggingPanel === "notifications" ? notifShade.height : togglesShade.height);
-                    root.dragProgress = Math.max(0, Math.min(1, dy / denom));
+                    root.setPanelDrag(root.draggingPanel, dy / denom);
                 } else if (mode === "open_bottom") {
                     const denom = Math.max(180, powerBar.height);
-                    root.dragProgress = Math.max(0, Math.min(1, -dy / denom));
+                    root.setPanelDrag("power", -dy / denom);
                 }
             }
 
@@ -407,38 +453,33 @@ Scope {
 
                     if (mode === "open_top") {
                         const target = root.draggingPanel;
-                        const prog = root.dragProgress;
-                        root.isDragging = false;
-                        root.draggingPanel = "";
+                        const prog = root.getPanelProgress(target);
                         if (prog > 0.22 || dy > 70 || velY > 0.35)
-                            root.activePanel = target;
+                            root.animateToPanel(target);
                         else
-                            root.activePanel = "";
+                            root.animateToPanel("");
                     } else if (mode === "open_bottom") {
-                        const prog = root.dragProgress;
-                        root.isDragging = false;
-                        root.draggingPanel = "";
+                        const prog = root.getPanelProgress("power");
                         if (prog > 0.28 || -dy > 55 || velY < -0.30)
-                            root.activePanel = "power";
+                            root.animateToPanel("power");
                         else
-                            root.activePanel = "";
+                            root.animateToPanel("");
                     } else if (mode === "workspace") {
                         if (dx < -55)
                             root.switchWorkspace(1);
                         else if (dx > 55)
                             root.switchWorkspace(-1);
                     }
-                } else {
-                    root.isDragging = false;
-                    root.draggingPanel = "";
+                } else if (root.isDragging) {
+                    root.animateToPanel("");
                 }
                 activeId = -1;
                 mode = "";
             }
 
             onCanceled: {
-                root.isDragging = false;
-                root.draggingPanel = "";
+                if (root.isDragging)
+                    root.animateToPanel("");
                 activeId = -1;
                 mode = "";
             }
@@ -518,13 +559,11 @@ Scope {
                         dragging = true;
                         swipeDir = -1;
                         root.draggingPanel = closeArea.panelName;
-                        root.dragProgress = 1.0;
                         root.isDragging = true;
                     } else if (dy > 0 && closeArea.closeOnDown) {
                         dragging = true;
                         swipeDir = 1;
                         root.draggingPanel = closeArea.panelName;
-                        root.dragProgress = 1.0;
                         root.isDragging = true;
                     }
                 }
@@ -532,7 +571,7 @@ Scope {
                 if (dragging) {
                     const travel = swipeDir === -1 ? -dy : dy;
                     const denom = Math.max(180, closeArea.panelTravel);
-                    root.dragProgress = Math.max(0, Math.min(1, 1.0 - travel / denom));
+                    root.setPanelDrag(closeArea.panelName, 1.0 - travel / denom);
                 }
             }
 
@@ -550,11 +589,11 @@ Scope {
                     const dy = sp.y - startSceneY;
                     const travel = swipeDir === -1 ? -dy : dy;
                     const fast = swipeDir === -1 ? (velY < -0.32) : (velY > 0.32);
-                    const prog = root.dragProgress;
-                    root.isDragging = false;
-                    root.draggingPanel = "";
+                    const prog = root.getPanelProgress(closeArea.panelName);
                     if (prog < 0.78 || travel > 65 || fast)
-                        root.activePanel = "";
+                        root.animateToPanel("");
+                    else
+                        root.animateToPanel(closeArea.panelName);
                 } else if (!moved && closeArea.closeOnTap) {
                     root.closePanels();
                 }
@@ -566,10 +605,8 @@ Scope {
             }
 
             onCanceled: {
-                if (dragging) {
-                    root.isDragging = false;
-                    root.draggingPanel = "";
-                }
+                if (dragging)
+                    root.animateToPanel(root.activePanel);
                 activeId = -1;
                 moved = false;
                 dragging = false;

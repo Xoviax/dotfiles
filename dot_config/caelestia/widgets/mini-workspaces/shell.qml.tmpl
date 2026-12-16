@@ -191,13 +191,23 @@ ShellRoot {
             readonly property var expressiveCurve: contentItem.Tokens.anim.expressiveDefaultSpatial
             readonly property int expressiveDuration: Math.round(contentItem.Tokens.anim.durations.expressiveDefaultSpatial * contentItem.Tokens.anim.durations.scale)
 
+            readonly property bool isTouchOnly: modelData.name === "DP-1"
+
             // Render on Overlay layer so Caelestia's top-layer border never slices across the notch.
             // Zero exclusive zone; input mask covers ONLY the top-center border hover strip and the
-            // currently visible notch body so app windows below are never blocked.
+            // currently visible notch body (or empty on DP-1 touch display so it is purely a visual
+            // peek indicator and never captures touch/hover gestures).
             WlrLayershell.namespace: "caelestia-mini-notch"
             WlrLayershell.layer: WlrLayer.Overlay
             exclusionMode: ExclusionMode.Ignore
-            mask: Region {
+            mask: win.isTouchOnly ? emptyMask : normalMask
+
+            Region {
+                id: emptyMask
+            }
+
+            Region {
+                id: normalMask
                 item: topSensor
                 Region { item: notchBody }
             }
@@ -279,7 +289,7 @@ ShellRoot {
             property bool peekActive: false
             property bool ready: false
             property real revealProgress: revealed ? 1.0 : 0.0
-            readonly property bool pointerInside: topHover.hovered || notchHover.hovered
+            readonly property bool pointerInside: !isTouchOnly && (topHover.hovered || notchHover.hovered)
 
             Behavior on revealProgress {
                 NumberAnimation {
@@ -643,6 +653,7 @@ ShellRoot {
 
                 HoverHandler {
                     id: notchHover
+                    enabled: !win.isTouchOnly
                 }
 
                 // Scroll wheel over notch cycles between this monitor's workspaces
