@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Caelestia RGB Sync & VIA Control for Glorious GMMK Pro (QMK/VIA v11+).
+"""Caelestia RGB Sync & VIA + 98-LED Direct 2D Living Engine for Glorious GMMK Pro.
 
 Talks directly to the GMMK Pro's VIA Raw HID interface (VID 320f, PID 5044,
 Usage Page 0xFF60 / Usage 0x61) over Linux /dev/hidraw with zero external
@@ -9,8 +9,10 @@ Modes:
   - scheme : Syncs Caelestia's dynamic wallpaper palette (Hue + Saturation) to
              the keyboard while preserving your chosen QMK RGB Matrix effect,
              brightness, and speed. Works on both sandalphon and camael.
-  - living : Streams smooth organic Hue/Saturation + breathing waves synced to
-             Caelestia's 5-color living palette (matches OpenLinkHub PC RGB).
+  - living : Streams the EXACT same 2D spatial living bioluminescent RGB engine
+             as OpenLinkHub PC RGB across all 98 individual LEDs (82 keys + 16
+             sideglow LEDs) at 30 FPS via our custom QMK 0xF0 Direct HID protocol
+             (auto-falls back to global VIA color glide on unflashed boards).
   - off    : Disables automatic syncing so manual keyboard settings stay put.
 """
 
@@ -21,6 +23,7 @@ import fcntl
 import json
 import math
 import os
+import random
 import select
 import signal
 import subprocess
@@ -44,6 +47,12 @@ PROP_EFFECT = 0x02
 PROP_EFFECT_SPEED = 0x03
 PROP_COLOR = 0x04
 
+# Caelestia Direct Per-Key RGB extension (implemented in caelestia_via QMK keymap)
+CAELESTIA_HID_CMD = 0xF0
+CAELESTIA_SUB_QUERY = 0x00
+CAELESTIA_SUB_SET_DIRECT = 0x01
+CAELESTIA_SUB_SET_LEDS = 0x02
+
 SCHEME_PATH = Path.home() / ".local" / "state" / "caelestia" / "scheme.json"
 STATE_DIR = Path.home() / ".local" / "state" / "caelestia"
 STATE_FILE = STATE_DIR / "gmmk-pro-rgb.json"
@@ -51,8 +60,34 @@ LOCK_FILE = STATE_DIR / "gmmk-pro-rgb.lock"
 HID_LOCK_FILE = STATE_DIR / "gmmk-pro-via.lock"
 PID_FILE = STATE_DIR / "gmmk-pro-rgb.pid"
 
-LIVING_FPS = 15.0
+DIRECT_FPS = 30.0
+FALLBACK_LIVING_FPS = 15.0
 CROSSFADE_SECONDS = 1.25
+
+# Exact normalized 2D physical coordinates (0..1, 0..1) for all 98 LEDs of
+# Glorious GMMK Pro rev1 ANSI (from QMK keyboards/gmmk/pro/rev1/ansi/keyboard.json).
+LED_COORDS_98: list[tuple[float, float]] = [
+    (0.0, 0.0), (0.0, 0.2344), (0.0179, 0.4062), (0.0223, 0.5938), (0.0402, 0.7656),
+    (0.0089, 0.9531), (0.0804, 0.0), (0.0625, 0.2344), (0.0982, 0.4062), (0.1116, 0.5938),
+    (0.1473, 0.7656), (0.0893, 0.9531), (0.1473, 0.0), (0.1295, 0.2344), (0.1607, 0.4062),
+    (0.1786, 0.5938), (0.2098, 0.7656), (0.1696, 0.9531), (0.2098, 0.0), (0.192, 0.2344),
+    (0.2277, 0.4062), (0.2411, 0.5938), (0.2723, 0.7656), (0.2723, 0.0), (0.2589, 0.2344),
+    (0.2902, 0.4062), (0.308, 0.5938), (0.3393, 0.7656), (0.3527, 0.0), (0.3214, 0.2344),
+    (0.3527, 0.4062), (0.3705, 0.5938), (0.4018, 0.7656), (0.4107, 0.9531), (0.4196, 0.0),
+    (0.3884, 0.2344), (0.4196, 0.4062), (0.4375, 0.5938), (0.4688, 0.7656), (0.4821, 0.0),
+    (0.4509, 0.2344), (0.4821, 0.4062), (0.5, 0.5938), (0.5312, 0.7656), (0.5491, 0.0),
+    (0.5179, 0.2344), (0.5491, 0.4062), (0.5625, 0.5938), (0.5982, 0.7656), (0.6473, 0.9531),
+    (0.6295, 0.0), (0.5804, 0.2344), (0.6116, 0.4062), (0.6295, 0.5938), (0.6607, 0.7656),
+    (0.7098, 0.9531), (0.692, 0.0), (0.6473, 0.2344), (0.6786, 0.4062), (0.692, 0.5938),
+    (0.7277, 0.7656), (0.7589, 0.0), (0.7098, 0.2344), (0.7411, 0.4062), (0.7589, 0.5938),
+    (0.7723, 0.9531), (0.8214, 0.0), (0.0, 0.125), (1.0, 0.125), (0.9018, 0.0),
+    (0.0, 0.2344), (1.0, 0.2344), (1.0, 0.2344), (0.0, 0.3281), (1.0, 0.3281),
+    (1.0, 0.4062), (0.0, 0.4375), (1.0, 0.4375), (0.7723, 0.2344), (0.9821, 1.0),
+    (0.0, 0.5469), (1.0, 0.5469), (1.0, 0.7656), (0.0, 0.6562), (1.0, 0.6562),
+    (0.8705, 0.2344), (1.0, 0.5938), (0.0, 0.75), (1.0, 0.75), (0.808, 0.4062),
+    (0.8125, 0.7656), (0.0, 0.8594), (1.0, 0.8594), (0.8884, 0.4062), (0.9196, 0.8125),
+    (0.8527, 1.0), (0.8616, 0.5938), (0.9196, 1.0),
+]
 
 # Standard QMK RGB Matrix effect order compiled into keyboards/gmmk/pro
 QMK_EFFECTS: list[tuple[int, str, str]] = [
@@ -105,12 +140,9 @@ QMK_EFFECTS: list[tuple[int, str, str]] = [
 
 EFFECT_NAME_MAP: dict[int, str] = {eid: name for eid, name, _ in QMK_EFFECTS}
 
-# QMK effects that ignore the board's Hue/Saturation (fixed rainbow/procedural colors)
 RAINBOW_ONLY_EFFECTS: set[int] = {
     0, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 28, 29, 30, 31, 32, 41, 42
 }
-
-# Effects that stay dark until keys are pressed (poor default for ambient Living Sync)
 REACTIVE_DARK_EFFECTS: set[int] = {33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44}
 
 
@@ -171,7 +203,6 @@ class ViaDevice:
             if self.fd is None and not self.open():
                 return None
             assert self.fd is not None
-            # Drain any stale input packets first
             while True:
                 r, _, _ = select.select([self.fd], [], [], 0.0)
                 if not r:
@@ -210,6 +241,55 @@ class ViaDevice:
                 os.close(hid_lock_fd)
             except OSError:
                 pass
+
+    def write_frame_direct(self, rgb_list: list[tuple[int, int, int]]) -> bool:
+        """Stream all 98 RGB LEDs in 11 fire-and-forget 32-byte HID packets under one lock."""
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        hid_lock_fd = os.open(str(HID_LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(hid_lock_fd, fcntl.LOCK_EX)
+            if self.fd is None and not self.open():
+                return False
+            assert self.fd is not None
+            n = len(rgb_list)
+            for start in range(0, n, 9):
+                chunk = rgb_list[start : start + 9]
+                cnt = len(chunk)
+                pkt = bytearray(33)
+                pkt[0] = 0x00  # Linux hidraw report ID
+                pkt[1] = CAELESTIA_HID_CMD
+                pkt[2] = CAELESTIA_SUB_SET_LEDS
+                pkt[3] = start
+                pkt[4] = cnt
+                off = 5
+                for r, g, b in chunk:
+                    pkt[off] = r
+                    pkt[off + 1] = g
+                    pkt[off + 2] = b
+                    off += 3
+                try:
+                    os.write(self.fd, pkt)
+                except OSError:
+                    self.close()
+                    return False
+            return True
+        finally:
+            try:
+                fcntl.flock(hid_lock_fd, fcntl.LOCK_UN)
+                os.close(hid_lock_fd)
+            except OSError:
+                pass
+
+    def query_direct(self) -> tuple[bool, int]:
+        """Return (supports_direct_rgb, led_count)."""
+        res = self.xfer([CAELESTIA_HID_CMD, CAELESTIA_SUB_QUERY], timeout=0.25)
+        if res and len(res) >= 4 and res[0] == CAELESTIA_HID_CMD and res[1] == CAELESTIA_SUB_QUERY and res[2] >= 1:
+            return (True, res[3])
+        return (False, 0)
+
+    def set_direct_mode(self, enabled: bool) -> bool:
+        res = self.xfer([CAELESTIA_HID_CMD, CAELESTIA_SUB_SET_DIRECT, 1 if enabled else 0], timeout=0.25)
+        return res is not None and len(res) >= 3 and res[0] == CAELESTIA_HID_CMD
 
     def get_rgb_state(self) -> dict[str, int] | None:
         br = self.xfer([CMD_CUSTOM_GET_VALUE, CHANNEL_RGB_MATRIX, PROP_BRIGHTNESS])
@@ -284,15 +364,23 @@ def hex_to_rgb01(hex_str: str) -> tuple[float, float, float] | None:
         return None
 
 
+def luminance(c: tuple[float, float, float]) -> float:
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
 def tune_for_led(
     c: tuple[float, float, float],
     sat_boost: float = 1.45,
     min_sat: float = 0.0,
+    val_scale: float = 1.0,
+    min_val: float = 0.0,
+    max_val: float = 1.0,
 ) -> tuple[float, float, float]:
     h, s, v = colorsys.rgb_to_hsv(*c)
     if s > 0.04:
         s = min(1.0, max(min_sat, s * sat_boost))
-    return colorsys.hsv_to_rgb(h, s, max(0.35, v))
+    v = max(min_val, min(max_val, v * val_scale))
+    return colorsys.hsv_to_rgb(h, s, v)
 
 
 def rgb01_to_qmk_hs(c: tuple[float, float, float]) -> tuple[int, int]:
@@ -313,13 +401,23 @@ def lerp_rgb(
     )
 
 
+def gamma_encode_u8(c: tuple[float, float, float], brightness: float = 1.0) -> tuple[int, int, int]:
+    # Exact same perceptual gamma (1.45) as OpenLinkHub PC RGB
+    g = 1.45
+    r = int(max(0.0, min(1.0, c[0] * brightness)) ** g * 255.0 + 0.5)
+    gr = int(max(0.0, min(1.0, c[1] * brightness)) ** g * 255.0 + 0.5)
+    b = int(max(0.0, min(1.0, c[2] * brightness)) ** g * 255.0 + 0.5)
+    return (r, gr, b)
+
+
 def extract_palette(scheme_path: Path = SCHEME_PATH) -> dict[str, tuple[float, float, float]]:
-    """Extract Caelestia's live Material You palette (aligned with openlinkhub-rgb.py)."""
+    """Extract the exact same 5-color vibrant living palette as openlinkhub-rgb.py."""
     fallback = {
-        "primary": (0.45, 0.52, 0.98),
-        "secondary": (0.52, 0.40, 0.88),
-        "tertiary": (0.82, 0.45, 0.90),
-        "lightest": (0.96, 0.90, 1.0),
+        "deep": (0.24, 0.30, 0.72),
+        "primary": (0.45, 0.55, 0.98),
+        "secondary": (0.55, 0.38, 0.90),
+        "tertiary": (0.85, 0.45, 0.92),
+        "lightest": (0.98, 0.92, 1.0),
     }
     if not scheme_path.is_file():
         return fallback
@@ -336,21 +434,80 @@ def extract_palette(scheme_path: Path = SCHEME_PATH) -> dict[str, tuple[float, f
                 return c
         return default
 
+    raw_deep = pick("primaryContainer", "secondaryContainer", "surfaceContainerHigh", default=fallback["deep"])
     raw_primary = pick("primary_paletteKeyColor", "primary", "sky", default=fallback["primary"])
     raw_secondary = pick("secondary_paletteKeyColor", "secondary", "mauve", default=fallback["secondary"])
     raw_tertiary = pick("tertiary_paletteKeyColor", "tertiary", "pink", default=fallback["tertiary"])
-    raw_lightest = pick("primaryFixed", "onPrimaryContainer", "primary", default=fallback["lightest"])
 
-    # Detect monochrome / neutral schemes so we don't artificially inject hue noise
+    # Pick the scheme's brightest color for the wandering bioluminescent currents
+    light_candidates = [
+        pick("primaryFixed", default=raw_primary),
+        pick("tertiaryFixed", default=raw_tertiary),
+        pick("secondaryFixed", default=raw_secondary),
+        pick("onPrimaryContainer", default=raw_primary),
+        pick("primary", default=raw_primary),
+    ]
+    raw_lightest = max(light_candidates, key=luminance)
+
     _, p_sat, _ = colorsys.rgb_to_hsv(*raw_primary)
-    min_sat = 0.0 if p_sat < 0.05 else 0.72
+    min_sat = 0.0 if p_sat < 0.05 else 0.75
 
     return {
-        "primary": tune_for_led(raw_primary, sat_boost=1.45, min_sat=min_sat),
-        "secondary": tune_for_led(raw_secondary, sat_boost=1.45, min_sat=min_sat * 0.9),
-        "tertiary": tune_for_led(raw_tertiary, sat_boost=1.5, min_sat=min_sat),
-        "lightest": tune_for_led(raw_lightest, sat_boost=1.15, min_sat=min_sat * 0.35),
+        "deep": tune_for_led(raw_deep, sat_boost=1.65, min_sat=min_sat * 0.95, val_scale=1.25, min_val=0.52, max_val=0.90),
+        "primary": tune_for_led(raw_primary, sat_boost=1.60, min_sat=min_sat, val_scale=1.18, min_val=0.68, max_val=0.98),
+        "secondary": tune_for_led(raw_secondary, sat_boost=1.60, min_sat=min_sat * 0.92, val_scale=1.18, min_val=0.64, max_val=0.96),
+        "tertiary": tune_for_led(raw_tertiary, sat_boost=1.65, min_sat=min_sat, val_scale=1.20, min_val=0.68, max_val=0.98),
+        "lightest": tune_for_led(raw_lightest, sat_boost=1.15, min_sat=min_sat * 0.25, val_scale=1.15, min_val=0.92, max_val=1.00),
     }
+
+
+class LivingWisp:
+    """Organic wandering bioluminescent current (exact match to openlinkhub-rgb.py)."""
+
+    def __init__(self, x: float, y: float, angle: float, base_speed: float, radius: float, intensity: float) -> None:
+        self.x = x
+        self.y = y
+        self.angle = angle
+        self.turn_rate = 0.0
+        self.base_speed = base_speed
+        self.speed = base_speed
+        self.radius = radius
+        self.intensity = intensity
+        self.phase = random.uniform(0.0, math.tau)
+        self.next_nudge = 0.0
+        self.trail: list[tuple[float, float]] = [(x, y)] * 12
+
+    def step(self, dt: float, now: float, others: list[LivingWisp]) -> None:
+        if now >= self.next_nudge:
+            self.turn_rate = random.uniform(-1.45, 1.45)
+            self.speed = self.base_speed * random.uniform(0.75, 1.38)
+            self.next_nudge = now + random.uniform(0.9, 2.4)
+
+        self.angle += self.turn_rate * dt + 0.35 * math.sin(now * 0.7 + self.phase) * dt
+
+        cx, cy = 0.50, 0.50
+        if self.x < 0.08 or self.x > 0.92 or self.y < 0.08 or self.y > 0.92:
+            target = math.atan2(cy - self.y, cx - self.x)
+            diff = (target - self.angle + math.pi) % math.tau - math.pi
+            self.angle += diff * min(1.0, dt * 3.0)
+
+        for other in others:
+            if other is self:
+                continue
+            ox = self.x - other.x
+            oy = self.y - other.y
+            d2 = ox * ox + oy * oy
+            if 0.0001 < d2 < 0.07:
+                away = math.atan2(oy, ox)
+                diff = (away - self.angle + math.pi) % math.tau - math.pi
+                self.angle += diff * min(1.0, dt * 1.4)
+
+        self.x = max(0.02, min(0.98, self.x + math.cos(self.angle) * self.speed * dt))
+        self.y = max(0.02, min(0.98, self.y + math.sin(self.angle) * self.speed * dt))
+
+        self.trail.insert(0, (self.x, self.y))
+        if len(self.trail) > 12:
+            self.trail.pop()
 
 
 def load_state() -> dict:
@@ -427,6 +584,7 @@ def get_status() -> dict:
     out: dict = {
         "connected": dev_path is not None,
         "permission": perm,
+        "directSupported": False,
         "device": dev_path or "",
         "mode": mode,
         "running": pid is not None,
@@ -441,6 +599,8 @@ def get_status() -> dict:
     if dev_path and perm:
         dev = ViaDevice(dev_path)
         try:
+            direct_ok, _ = dev.query_direct()
+            out["directSupported"] = direct_ok
             rgb = dev.get_rgb_state()
             if rgb:
                 out.update(rgb)
@@ -486,6 +646,8 @@ def run_daemon() -> int:
 
     dev: ViaDevice | None = None
     cur_path: str | None = None
+    direct_supported = False
+    direct_led_count = 0
     last_scheme_mtime: float = -1.0
     last_state_mtime: float = -1.0
     mode = load_state().get("mode", "scheme")
@@ -497,6 +659,13 @@ def run_daemon() -> int:
     last_sent_hs: tuple[int, int] | None = None
     last_sent_br: int | None = None
     applied_scheme_to_dev = False
+
+    wisps = [
+        LivingWisp(0.22, 0.30, 0.3,  base_speed=0.28, radius=0.21, intensity=1.00),
+        LivingWisp(0.78, 0.65, 2.5,  base_speed=0.24, radius=0.19, intensity=0.90),
+        LivingWisp(0.45, 0.80, -1.2, base_speed=0.21, radius=0.17, intensity=0.80),
+    ]
+    last_frame = time.monotonic()
 
     try:
         while running:
@@ -513,6 +682,8 @@ def run_daemon() -> int:
                 if new_mode == "off":
                     break
                 if new_mode != mode:
+                    if mode == "living" and dev is not None and direct_supported:
+                        dev.set_direct_mode(False)
                     mode = new_mode
                     applied_scheme_to_dev = False
                     last_sent_hs = None
@@ -539,6 +710,7 @@ def run_daemon() -> int:
                     dev.close()
                     dev = None
                     cur_path = None
+                direct_supported = False
                 applied_scheme_to_dev = False
                 last_sent_hs = None
                 time.sleep(1.5)
@@ -549,9 +721,9 @@ def run_daemon() -> int:
                     dev.close()
                 dev = ViaDevice(path)
                 cur_path = path
+                direct_supported, direct_led_count = dev.query_direct()
                 applied_scheme_to_dev = False
                 last_sent_hs = None
-                # Sync base brightness from hardware if first connect
                 rgb = dev.get_rgb_state()
                 if rgb and rgb["brightness"] > 0:
                     st = load_state()
@@ -562,6 +734,8 @@ def run_daemon() -> int:
 
             if mode == "scheme":
                 if not applied_scheme_to_dev:
+                    if direct_supported:
+                        dev.set_direct_mode(False)
                     hue, sat = rgb01_to_qmk_hs(pal_cur["primary"])
                     if dev.set_color(hue, sat):
                         applied_scheme_to_dev = True
@@ -570,7 +744,86 @@ def run_daemon() -> int:
                         dev.close()
                         dev = None
                 time.sleep(0.5)
+
+            elif mode == "living" and direct_supported:
+                now = time.monotonic()
+                dt = min(0.1, max(0.005, now - last_frame))
+                last_frame = now
+
+                alpha = (now - fade_start) / CROSSFADE_SECONDS
+                if alpha >= 1.0:
+                    active_pal = pal_cur
+                else:
+                    s = alpha * alpha * (3.0 - 2.0 * alpha)
+                    active_pal = {k: lerp_rgb(pal_prev[k], pal_cur[k], s) for k in pal_cur}
+
+                for w in wisps:
+                    w.step(dt, now, wisps)
+
+                # Exact same 2D living bioluminescent math as OpenLinkHub PC RGB
+                breath = 0.84 + 0.14 * math.sin(now * 0.55)
+                deep = active_pal["deep"]
+                pri = active_pal["primary"]
+                sec = active_pal["secondary"]
+                ter = active_pal["tertiary"]
+                light = active_pal["lightest"]
+
+                wisp_samples: list[tuple[float, float, float, float]] = []
+                for w in wisps:
+                    inv_r2_head = 1.0 / (w.radius * w.radius)
+                    wisp_samples.append((w.x, w.y, inv_r2_head, w.intensity))
+                    for idx_t, falloff, r_mult in ((3, 0.56, 0.90), (7, 0.30, 0.78), (11, 0.14, 0.65)):
+                        tx, ty = w.trail[idx_t]
+                        r_t = w.radius * r_mult
+                        wisp_samples.append((tx, ty, 1.0 / (r_t * r_t), w.intensity * falloff))
+
+                coords = LED_COORDS_98[: (direct_led_count or 98)]
+                frame_rgb: list[tuple[int, int, int]] = []
+                for x, y in coords:
+                    w1 = 0.5 + 0.5 * math.sin(x * 3.1 + y * 2.2 + now * 0.42)
+                    w2 = 0.5 + 0.5 * math.sin(x * -2.4 + y * 3.4 - now * 0.31 + 1.3)
+                    dist_center = math.hypot(x - 0.50, (y - 0.50) * 0.6)
+                    w3 = 0.5 + 0.5 * math.sin(dist_center * 5.2 - now * 0.65)
+
+                    bg_mix_1 = lerp_rgb(deep, pri, 0.25 + 0.75 * w1)
+                    bg_mix_2 = lerp_rgb(sec, ter, w2)
+                    bg = lerp_rgb(bg_mix_1, bg_mix_2, 0.38 + 0.34 * w3)
+                    bg_r = bg[0] * breath
+                    bg_g = bg[1] * breath
+                    bg_b = bg[2] * breath
+
+                    glow = 0.0
+                    for sx, sy, inv_r2, inten in wisp_samples:
+                        dx = x - sx
+                        dy = (y - sy) * 0.62
+                        d2 = dx * dx + dy * dy
+                        if d2 < 0.22:
+                            g = inten * math.exp(-d2 * inv_r2 * 2.6)
+                            if g > glow:
+                                glow = g
+                            else:
+                                glow = min(1.0, glow + g * 0.28)
+
+                    glow = min(1.0, glow)
+                    out_c = (
+                        bg_r + (light[0] - bg_r) * glow,
+                        bg_g + (light[1] - bg_g) * glow,
+                        bg_b + (light[2] - bg_b) * glow,
+                    )
+                    frame_rgb.append(gamma_encode_u8(out_c, 1.0))
+
+                if not dev.write_frame_direct(frame_rgb):
+                    dev.close()
+                    dev = None
+                    continue
+
+                elapsed = time.monotonic() - now
+                sleep_for = (1.0 / DIRECT_FPS) - elapsed
+                if sleep_for > 0.001:
+                    time.sleep(sleep_for)
+
             elif mode == "living":
+                # Fallback single-color living glide for stock VIA boards without 0xF0 firmware
                 now = time.monotonic()
                 fade_t = min(1.0, max(0.0, (now - fade_start) / CROSSFADE_SECONDS))
                 p_prim = lerp_rgb(pal_prev["primary"], pal_cur["primary"], fade_t)
@@ -578,14 +831,10 @@ def run_daemon() -> int:
                 p_tert = lerp_rgb(pal_prev["tertiary"], pal_cur["tertiary"], fade_t)
                 p_light = lerp_rgb(pal_prev["lightest"], pal_cur["lightest"], fade_t)
 
-                # Organic multi-harmonic flow synced in feel with OpenLinkHub's 2D living palette:
-                # rich primary <-> secondary <-> tertiary background + periodic luminous lightest surge
                 w1 = 0.5 + 0.5 * math.sin(now * 0.42)
                 w2 = 0.5 + 0.5 * math.sin(now * 0.27 + 1.9)
                 bg = lerp_rgb(p_prim, p_sec, w1 * 0.65)
                 bg = lerp_rgb(bg, p_tert, w2 * 0.55)
-
-                # Periodic soft bioluminescent crest of the scheme's lightest color
                 pulse = max(0.0, math.sin(now * 0.68 + 0.7 * math.sin(now * 0.23))) ** 3
                 rgb_col = lerp_rgb(bg, p_light, pulse * 0.62)
 
@@ -608,13 +857,14 @@ def run_daemon() -> int:
                     last_sent_hs = None
                     last_sent_br = None
 
-                time.sleep(1.0 / LIVING_FPS)
+                time.sleep(1.0 / FALLBACK_LIVING_FPS)
             else:
                 break
     finally:
         if dev is not None:
-            if mode == "living":
-                # Restore user's base brightness cleanly on exit
+            if direct_supported:
+                dev.set_direct_mode(False)
+            elif mode == "living":
                 dev.set_brightness(base_brightness, save=False)
             dev.close()
         try:
@@ -649,9 +899,11 @@ def main() -> int:
         st = load_state()
         path, perm = find_via_hidraw()
         cur_rgb = None
+        direct_ok = False
         if path and perm:
             dev = ViaDevice(path)
             try:
+                direct_ok, _ = dev.query_direct()
                 cur_rgb = dev.get_rgb_state()
                 if cur_rgb and st.get("mode") != "living" and cur_rgb["brightness"] > 0:
                     st["baseBrightness"] = cur_rgb["brightness"]
@@ -665,6 +917,8 @@ def main() -> int:
             if path and perm:
                 dev = ViaDevice(path)
                 try:
+                    if direct_ok:
+                        dev.set_direct_mode(False)
                     dev.set_brightness(int(st.get("baseBrightness", 255)), save=False)
                 finally:
                     dev.close()
@@ -674,22 +928,27 @@ def main() -> int:
                 try:
                     cur_eff = cur_rgb["effect"] if cur_rgb else 1
                     if new_mode == "scheme":
-                        # If currently on a fixed-rainbow effect (which ignores Hue/Sat),
-                        # switch to its Caelestia-tinted counterpart or Solid Color.
+                        if direct_ok:
+                            dev.set_direct_mode(False)
                         if cur_eff == 42:
-                            dev.set_effect(44, save=True)  # Multisplash -> Solid Multisplash
+                            dev.set_effect(44, save=True)
                         elif cur_eff == 41:
-                            dev.set_effect(43, save=True)  # Splash -> Solid Splash
+                            dev.set_effect(43, save=True)
                         elif cur_eff in RAINBOW_ONLY_EFFECTS:
-                            dev.set_effect(1, save=True)   # -> Solid Color
+                            dev.set_effect(1, save=True)
                         apply_scheme_once(dev)
                         dev.set_brightness(int(st.get("baseBrightness", 255)), save=False)
                     elif new_mode == "living":
-                        # Living Sync flows ambient palette waves across the whole board;
-                        # switch off rainbow-only / dark-reactive effects onto Solid Color (1).
-                        if cur_eff in RAINBOW_ONLY_EFFECTS or cur_eff in REACTIVE_DARK_EFFECTS:
-                            dev.set_effect(1, save=True)
-                        apply_scheme_once(dev)
+                        if direct_ok:
+                            # Ensure RGB matrix is enabled (not All Off) so indicator hook runs;
+                            # preserve user's chosen QMK effect for when they exit Living Sync!
+                            if cur_eff == 0:
+                                dev.set_effect(1, save=True)
+                            dev.set_brightness(int(st.get("baseBrightness", 255)), save=False)
+                        else:
+                            if cur_eff in RAINBOW_ONLY_EFFECTS or cur_eff in REACTIVE_DARK_EFFECTS:
+                                dev.set_effect(1, save=True)
+                            apply_scheme_once(dev)
                 finally:
                     dev.close()
             start_daemon_bg()
@@ -700,12 +959,21 @@ def main() -> int:
         if len(args) < 2:
             return 2
         eid = int(args[1])
+        st = load_state()
+        # Selecting a built-in QMK effect while in Living Direct mode switches cleanly to Scheme Sync
+        # so the chosen QMK effect is immediately visible!
+        switched_from_living = (st.get("mode") == "living")
+        if switched_from_living:
+            st["mode"] = "scheme"
+            save_state(st)
         path, perm = find_via_hidraw()
         if path and perm:
             dev = ViaDevice(path)
             try:
+                direct_ok, _ = dev.query_direct()
+                if direct_ok and switched_from_living:
+                    dev.set_direct_mode(False)
                 dev.set_effect(eid, save=True)
-                st = load_state()
                 if st.get("mode") == "scheme":
                     apply_scheme_once(dev)
             finally:

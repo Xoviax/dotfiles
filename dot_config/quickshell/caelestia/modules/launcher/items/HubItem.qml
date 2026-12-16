@@ -62,37 +62,46 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: root.isSlider ? 4 : 0
+            spacing: 0
 
             RowLayout {
+                visible: root.isSlider && root.modelData?.id === "kb-brightness-slider"
                 Layout.fillWidth: true
-                spacing: Tokens.spacing.small
+                spacing: Tokens.spacing.medium
 
                 StyledText {
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
                     text: root.modelData?.title ?? ""
                     font: Tokens.font.body.medium
                 }
 
+                StyledSlider {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Tokens.spacing.small
+                    Layout.rightMargin: Tokens.spacing.small
+                    implicitHeight: 14
+                    value: CommandHub.kbRgbBrightness / 255.0
+                    onInteraction: v => CommandHub.setKbRgbBrightnessLive(Math.round(v * 255))
+                    onDraggingChanged: {
+                        if (!dragging)
+                            CommandHub.commitKbRgbBrightness(CommandHub.kbRgbBrightness);
+                    }
+                }
+
                 StyledText {
-                    visible: root.isSlider && root.modelData?.id === "kb-brightness-slider"
+                    Layout.minimumWidth: 44
+                    horizontalAlignment: Text.AlignRight
                     text: `${Math.round(CommandHub.kbRgbBrightness * 100 / 255)}%`
                     color: Colours.palette.m3primary
-                    font: Tokens.font.label.medium
+                    font: Tokens.font.label.large
                 }
             }
 
-            StyledSlider {
-                visible: root.isSlider && root.modelData?.id === "kb-brightness-slider"
+            StyledText {
                 Layout.fillWidth: true
-                implicitHeight: 18
-                value: CommandHub.kbRgbBrightness / 255.0
-                onInteraction: v => CommandHub.setKbRgbBrightnessLive(Math.round(v * 255))
-                onDraggingChanged: {
-                    if (!dragging)
-                        CommandHub.commitKbRgbBrightness(CommandHub.kbRgbBrightness);
-                }
+                visible: !root.isSlider
+                elide: Text.ElideRight
+                text: root.modelData?.title ?? ""
+                font: Tokens.font.body.medium
             }
 
             StyledText {

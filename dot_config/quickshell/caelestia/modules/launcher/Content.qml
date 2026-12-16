@@ -223,12 +223,18 @@ Item {
             if (list.showWallpapers && text === `${root.actionPrefix}wallpaper `) {
                 list.currentList?.decrementCurrentIndex();
                 event.accepted = true;
+            } else if (CommandHub.hubMode && text.length === 0 && list.currentList?.currentItem?.modelData?.id === "kb-brightness-slider") {
+                CommandHub.stepKbRgbBrightness(-13);
+                event.accepted = true;
             }
         }
 
         Keys.onRightPressed: event => {
             if (list.showWallpapers && text === `${root.actionPrefix}wallpaper `) {
                 list.currentList?.incrementCurrentIndex();
+                event.accepted = true;
+            } else if (CommandHub.hubMode && text.length === 0 && list.currentList?.currentItem?.modelData?.id === "kb-brightness-slider") {
+                CommandHub.stepKbRgbBrightness(13);
                 event.accepted = true;
             }
         }

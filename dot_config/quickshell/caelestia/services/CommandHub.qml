@@ -159,9 +159,22 @@ Singleton {
 
     function commitKbRgbBrightness(val: int): void {
         kbBrightnessTimer.stop();
+        kbBrightnessCommitTimer.stop();
         const clamped = Math.max(0, Math.min(255, val));
         kbRgbBrightness = clamped;
         Quickshell.execDetached([`${root.scriptsDir}/gmmk-pro-rgb.py`, "brightness", String(clamped)]);
+    }
+
+    function stepKbRgbBrightness(delta: int): void {
+        setKbRgbBrightnessLive(kbRgbBrightness + delta);
+        kbBrightnessCommitTimer.restart();
+    }
+
+    Timer {
+        id: kbBrightnessCommitTimer
+        interval: 450
+        repeat: false
+        onTriggered: root.commitKbRgbBrightness(root.kbRgbBrightness)
     }
 
     Timer {
