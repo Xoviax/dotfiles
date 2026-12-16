@@ -449,16 +449,18 @@ ShellRoot {
             // Always mapped; 0px visible visuals when retracted, 4px top-edge hover strip during fullscreen
             visible: true
 
-            // Top-center border hover sensor (thin 4px strip in fullscreen so it never blocks video controls)
+            // Top-center border hover sensor (thin 4px strip in fullscreen so it never blocks video controls;
+            // disabled on DP-1 HYTE Y70 Touch so top-left/top-right swipe-down gestures are never stolen)
             Item {
                 id: topSensor
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: win.hasFullscreen ? 4 : (win.borderH + 2)
+                height: win.modelData.name === "DP-1" ? 0 : (win.hasFullscreen ? 4 : (win.borderH + 2))
 
                 HoverHandler {
                     id: topHover
+                    enabled: win.modelData.name !== "DP-1"
                 }
             }
 

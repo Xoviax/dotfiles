@@ -84,3 +84,7 @@ system/**
 {{- if not .enableClipSync }}
 .config/caelestia/scripts/clipsync.py
 {{- end }}
+
+{{- if not .enableHyteY70 }}
+.config/quickshell/caelestia/modules/drawers/**
+{{- end }}
