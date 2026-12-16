@@ -656,6 +656,7 @@ def run_daemon() -> int:
     last_state_mtime: float = -1.0
     mode = load_state().get("mode", "scheme")
     base_brightness = int(load_state().get("baseBrightness", 255))
+    effect_speed = int(load_state().get("effectSpeed", 128))
 
     pal_cur = extract_palette()
     pal_prev = dict(pal_cur)
@@ -684,6 +685,7 @@ def run_daemon() -> int:
                 st = load_state()
                 new_mode = st.get("mode", "off")
                 new_br = int(st.get("baseBrightness", 255))
+                effect_speed = int(st.get("effectSpeed", 128))
                 if new_mode == "off":
                     break
                 if new_mode != mode:
@@ -754,6 +756,7 @@ def run_daemon() -> int:
                 now = time.monotonic()
                 dt = min(0.1, max(0.005, now - last_frame))
                 last_frame = now
+                speed_mul = 0.45 + (effect_speed / 255.0) * 1.40
 
                 alpha = (now - fade_start) / CROSSFADE_SECONDS
                 if alpha >= 1.0:
@@ -763,7 +766,7 @@ def run_daemon() -> int:
                     active_pal = {k: lerp_rgb(pal_prev[k], pal_cur[k], s) for k in pal_cur}
 
                 for w in wisps:
-                    w.step(dt, now, wisps)
+                    w.step(dt * speed_mul, now, wisps)
 
                 # Exact same 2D living bioluminescent math as OpenLinkHub PC RGB
                 breath = 0.84 + 0.14 * math.sin(now * 0.55)
@@ -1008,18 +1011,23 @@ def main() -> int:
             print(json.dumps(get_status()))
         return 0
 
-    if cmd == "speed":
+    if cmd in ("speed", "speed-live"):
         if len(args) < 2:
             return 2
         val = max(0, min(255, int(args[1])))
+        save_eeprom = (cmd == "speed")
+        st = load_state()
+        st["effectSpeed"] = val
+        save_state(st)
         path, perm = find_via_hidraw()
         if path and perm:
             dev = ViaDevice(path)
             try:
-                dev.set_speed(val, save=True)
+                dev.set_speed(val, save=save_eeprom)
             finally:
                 dev.close()
-        print(json.dumps(get_status()))
+        if save_eeprom:
+            print(json.dumps(get_status()))
         return 0
 
     if cmd == "sync-once":

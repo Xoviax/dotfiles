@@ -148,6 +148,7 @@ Singleton {
     property string pendingKbToastTitle: ""
     property string pendingKbToastBody: ""
     property int pendingKbBrightness: -1
+    property int pendingKbSpeed: -1
 
     function setKbRgbBrightnessLive(val: int): void {
         const clamped = Math.max(0, Math.min(255, val));
@@ -170,6 +171,27 @@ Singleton {
         kbBrightnessCommitTimer.restart();
     }
 
+    function setKbRgbSpeedLive(val: int): void {
+        const clamped = Math.max(0, Math.min(255, val));
+        kbRgbSpeed = clamped;
+        pendingKbSpeed = clamped;
+        if (!kbSpeedTimer.running)
+            kbSpeedTimer.start();
+    }
+
+    function commitKbRgbSpeed(val: int): void {
+        kbSpeedTimer.stop();
+        kbSpeedCommitTimer.stop();
+        const clamped = Math.max(0, Math.min(255, val));
+        kbRgbSpeed = clamped;
+        Quickshell.execDetached([`${root.scriptsDir}/gmmk-pro-rgb.py`, "speed", String(clamped)]);
+    }
+
+    function stepKbRgbSpeed(delta: int): void {
+        setKbRgbSpeedLive(kbRgbSpeed + delta);
+        kbSpeedCommitTimer.restart();
+    }
+
     Timer {
         id: kbBrightnessCommitTimer
         interval: 450
@@ -186,6 +208,26 @@ Singleton {
                 const v = root.pendingKbBrightness;
                 root.pendingKbBrightness = -1;
                 Quickshell.execDetached([`${root.scriptsDir}/gmmk-pro-rgb.py`, "brightness-live", String(v)]);
+            }
+        }
+    }
+
+    Timer {
+        id: kbSpeedCommitTimer
+        interval: 450
+        repeat: false
+        onTriggered: root.commitKbRgbSpeed(root.kbRgbSpeed)
+    }
+
+    Timer {
+        id: kbSpeedTimer
+        interval: 55
+        repeat: false
+        onTriggered: {
+            if (root.pendingKbSpeed >= 0) {
+                const v = root.pendingKbSpeed;
+                root.pendingKbSpeed = -1;
+                Quickshell.execDetached([`${root.scriptsDir}/gmmk-pro-rgb.py`, "speed-live", String(v)]);
             }
         }
     }
@@ -306,8 +348,8 @@ Singleton {
     function categoryTitle(id: string): string {
         if (id === "keyboard-rgb") return "Keyboard RGB";
         if (id === "keyboard-rgb-effects") return "Keyboard Effects";
-        if (id === "keyboard-rgb-brightness") return "Keyboard Brightness";
-        if (id === "keyboard-rgb-speed") return "Keyboard Speed";
+        if (id === "keyboard-rgb-effects-synced") return "Synced Effects";
+        if (id === "keyboard-rgb-effects-rainbow") return "Rainbow Effects";
         const found = rootCategories.find(c => c.id === id);
         return found ? found.title : id;
     }
@@ -503,7 +545,9 @@ Singleton {
                     id: "open-keyboard-rgb-effects",
                     category: "Keyboard RGB",
                     title: "Lighting Effect",
-                    subtitle: root.kbRgbEffectName ? `Current: ${root.kbRgbEffectName}` : "Pick a built-in QMK RGB Matrix effect",
+                    subtitle: root.kbRgbMode !== "off"
+                        ? (root.kbRgbEffectName ? `Synced effects  •  Current: ${root.kbRgbEffectName}` : "Pick a Caelestia-synced QMK effect")
+                        : (root.kbRgbEffectName ? `Synced & Rainbow  •  Current: ${root.kbRgbEffectName}` : "Pick a Synced or Rainbow QMK effect"),
                     icon: "auto_awesome",
                     hasSubmenu: true,
                     keywords: "effect animation solid breathing reactive splash cycle rainbow qmk"
@@ -517,130 +561,132 @@ Singleton {
                     keywords: "brightness dim slider level backlight keyboard"
                 },
                 {
-                    kind: "action",
-                    id: "open-keyboard-rgb-speed",
+                    kind: "slider",
+                    id: "kb-speed-slider",
                     category: "Keyboard RGB",
                     title: "Effect Speed",
-                    subtitle: `Current: ${Math.round(root.kbRgbSpeed * 100 / 255)}%`,
                     icon: "speed",
-                    hasSubmenu: true,
-                    keywords: "speed fast slow rate animation keyboard"
+                    keywords: "speed fast slow slider rate animation keyboard"
                 }
             );
             return items;
         }
 
+        const kbSyncedEffects = [
+            [1, "Solid Color", "Uniform static Caelestia accent color", "static solid color"],
+            [5, "Breathing", "Smooth pulsing brightness in Caelestia color", "breathing pulse fade"],
+            [43, "Solid Splash", "Caelestia-colored ripple outward on keypress", "solid splash ripple reactive"],
+            [44, "Solid Multisplash", "Multi-key Caelestia-colored ripples", "solid multisplash ripple reactive"],
+            [34, "Solid Reactive", "Pressed keys flash and fade smoothly", "reactive keypress solid"],
+            [35, "Solid Reactive Wide", "Wide soft glow around pressed keys", "reactive wide glow"],
+            [36, "Solid Reactive Multiwide", "Multi-key overlapping soft glow", "reactive multiwide"],
+            [39, "Solid Reactive Nexus", "Expanding diamond wave from keypress", "reactive nexus diamond"],
+            [40, "Solid Reactive Multinexus", "Multi-key expanding diamond waves", "reactive multinexus"],
+            [33, "Solid Reactive Simple", "Pressed keys light up in Caelestia color", "reactive simple"],
+            [37, "Solid Reactive Cross", "Crosshair light pulse on keypress", "reactive cross"],
+            [38, "Solid Reactive Multicross", "Multi-key crosshair pulses", "reactive multicross"],
+            [2, "Alphas Mods", "Distinct accent tint for alphas and modifiers", "alphas mods two tone"],
+            [3, "Gradient Up / Down", "Vertical gradient across key rows", "gradient vertical"],
+            [4, "Gradient Left / Right", "Horizontal gradient across key columns", "gradient horizontal"],
+            [7, "Band Val", "Sweeping brightness wave across the board", "band val brightness wave"],
+            [6, "Band Sat", "Sweeping saturation band across the board", "band sat saturation"],
+            [9, "Band Pinwheel Val", "Rotating brightness pinwheel", "band pinwheel"],
+            [11, "Band Spiral Val", "Spinning brightness spiral", "band spiral"],
+            [25, "Hue Breathing", "Gentle hue drift around Caelestia accent", "hue breathing"],
+            [26, "Hue Pendulum", "Swinging hue wave around Caelestia accent", "hue pendulum"],
+            [27, "Hue Wave", "Scrolling hue ripple around Caelestia accent", "hue wave"],
+            [0, "All Off", "Turn off keyboard RGB backlight", "off dark none"]
+        ];
+
+        const kbRainbowEffects = [
+            [42, "Multisplash", "Multi-key rainbow ripples on keypress", "multisplash rainbow"],
+            [41, "Splash", "Rainbow ripple outward on keypress", "splash rainbow"],
+            [13, "Cycle Left / Right", "Horizontal scrolling spectrum wave", "cycle wave"],
+            [14, "Cycle Up / Down", "Vertical scrolling spectrum wave", "cycle vertical"],
+            [12, "Cycle All", "Uniform full-spectrum color cycle", "cycle spectrum"],
+            [15, "Rainbow Moving Chevron", "Flowing chevron rainbow wave", "rainbow chevron"],
+            [19, "Cycle Spiral", "Spinning rainbow spiral", "cycle spiral"],
+            [23, "Raindrops", "Random pastel raindrops", "raindrops"],
+            [24, "Jellybean Raindrops", "Vibrant multicolored raindrops", "jellybean raindrops"],
+            [28, "Pixel Rain", "Falling pixel raindrops", "pixel rain"],
+            [29, "Pixel Flow", "Drifting pixel stream", "pixel flow"],
+            [30, "Pixel Fractal", "Symmetric generative pixel fractal", "pixel fractal"],
+            [31, "Typing Heatmap", "Keys glow warmer as you type faster", "typing heatmap"],
+            [32, "Digital Rain", "Matrix-style cascading digital rain", "digital rain matrix"]
+        ];
+
         if (catId === "keyboard-rgb-effects") {
-            // [id, title, subtitle, keywords, usesSyncedColor]
-            const effects = [
-                [1, "Solid Color", "Uniform static Caelestia accent color", "static solid color", true],
-                [5, "Breathing", "Smooth pulsing brightness in Caelestia color", "breathing pulse fade", true],
-                [43, "Solid Splash", "Caelestia-colored ripple outward on keypress", "solid splash ripple reactive", true],
-                [44, "Solid Multisplash", "Multi-key Caelestia-colored ripples", "solid multisplash ripple reactive", true],
-                [34, "Solid Reactive", "Pressed keys flash and fade smoothly", "reactive keypress solid", true],
-                [35, "Solid Reactive Wide", "Wide soft glow around pressed keys", "reactive wide glow", true],
-                [36, "Solid Reactive Multiwide", "Multi-key overlapping soft glow", "reactive multiwide", true],
-                [39, "Solid Reactive Nexus", "Expanding diamond wave from keypress", "reactive nexus diamond", true],
-                [40, "Solid Reactive Multinexus", "Multi-key expanding diamond waves", "reactive multinexus", true],
-                [33, "Solid Reactive Simple", "Pressed keys light up in Caelestia color", "reactive simple", true],
-                [37, "Solid Reactive Cross", "Crosshair light pulse on keypress", "reactive cross", true],
-                [38, "Solid Reactive Multicross", "Multi-key crosshair pulses", "reactive multicross", true],
-                [2, "Alphas Mods", "Distinct accent tint for alphas and modifiers", "alphas mods two tone", true],
-                [3, "Gradient Up / Down", "Vertical gradient across key rows", "gradient vertical", true],
-                [4, "Gradient Left / Right", "Horizontal gradient across key columns", "gradient horizontal", true],
-                [7, "Band Val", "Sweeping brightness wave across the board", "band val brightness wave", true],
-                [6, "Band Sat", "Sweeping saturation band across the board", "band sat saturation", true],
-                [9, "Band Pinwheel Val", "Rotating brightness pinwheel", "band pinwheel", true],
-                [11, "Band Spiral Val", "Spinning brightness spiral", "band spiral", true],
-                [25, "Hue Breathing", "Gentle hue drift around Caelestia accent", "hue breathing", true],
-                [26, "Hue Pendulum", "Swinging hue wave around Caelestia accent", "hue pendulum", true],
-                [27, "Hue Wave", "Scrolling hue ripple around Caelestia accent", "hue wave", true],
-                [31, "Typing Heatmap", "Keys glow warmer as you type faster", "typing heatmap", false],
-                [32, "Digital Rain", "Matrix-style cascading digital rain", "digital rain matrix", false],
-                [28, "Pixel Rain", "Falling pixel raindrops", "pixel rain", false],
-                [29, "Pixel Flow", "Drifting pixel stream", "pixel flow", false],
-                [30, "Pixel Fractal", "Symmetric generative pixel fractal", "pixel fractal", false],
-                [41, "Splash", "Rainbow ripple outward on keypress", "splash rainbow", false],
-                [42, "Multisplash", "Multi-key rainbow ripples", "multisplash rainbow", false],
-                [12, "Cycle All", "Uniform full-spectrum color cycle", "cycle spectrum", false],
-                [13, "Cycle Left / Right", "Horizontal scrolling spectrum wave", "cycle wave", false],
-                [14, "Cycle Up / Down", "Vertical scrolling spectrum wave", "cycle vertical", false],
-                [15, "Rainbow Moving Chevron", "Flowing chevron rainbow wave", "rainbow chevron", false],
-                [19, "Cycle Spiral", "Spinning rainbow spiral", "cycle spiral", false],
-                [23, "Raindrops", "Random pastel raindrops", "raindrops", false],
-                [24, "Jellybean Raindrops", "Vibrant multicolored raindrops", "jellybean raindrops", false],
-                [0, "All Off", "Turn off keyboard RGB backlight", "off dark none", false]
+            // When Sync (Scheme or Living) is active, hide rainbow-only effects so only
+            // Caelestia-synced effects are shown. In Manual mode, split into Sync vs Rainbow submenus!
+            if (root.kbRgbMode !== "off") {
+                return kbSyncedEffects.map(e => ({
+                    kind: "action",
+                    id: `kb-effect:${e[0]}`,
+                    category: "Synced Effects",
+                    title: e[1],
+                    subtitle: e[2],
+                    icon: e[0] === 0 ? "lightbulb_outline" : "auto_awesome",
+                    checked: root.kbRgbEffect === e[0],
+                    keywords: `${e[3]} synced caelestia effect ${e[0]}`
+                }));
+            }
+            return [
+                {
+                    kind: "action",
+                    id: "open-keyboard-rgb-effects-synced",
+                    category: "Keyboard Effects",
+                    title: "Single-Color / Synced Effects",
+                    subtitle: "Solid, Breathing, Reactive, Solid Splash & Hue waves",
+                    icon: "palette",
+                    hasSubmenu: true,
+                    keywords: "sync solid breathing reactive splash hue single color"
+                },
+                {
+                    kind: "action",
+                    id: "open-keyboard-rgb-effects-rainbow",
+                    category: "Keyboard Effects",
+                    title: "Rainbow & Multicolor Effects",
+                    subtitle: "Spectrum cycles, Multisplash, Raindrops, Heatmap & Digital Rain",
+                    icon: "looks",
+                    hasSubmenu: true,
+                    keywords: "rainbow spectrum cycle multisplash raindrops heatmap digital rain"
+                },
+                {
+                    kind: "action",
+                    id: "kb-effect:0",
+                    category: "Keyboard Effects",
+                    title: "All Off",
+                    subtitle: "Turn off keyboard RGB backlight",
+                    icon: "lightbulb_outline",
+                    checked: root.kbRgbEffect === 0,
+                    keywords: "off dark none disable"
+                }
             ];
-            return effects.map(e => ({
+        }
+
+        if (catId === "keyboard-rgb-effects-synced") {
+            return kbSyncedEffects.map(e => ({
                 kind: "action",
                 id: `kb-effect:${e[0]}`,
-                category: "Keyboard Effects",
+                category: "Synced Effects",
                 title: e[1],
                 subtitle: e[2],
                 icon: e[0] === 0 ? "lightbulb_outline" : "auto_awesome",
-                badge: e[0] === 0 ? "" : (e[4] ? "Synced" : "Rainbow"),
-                badgeActive: !!e[4],
                 checked: root.kbRgbEffect === e[0],
-                keywords: `${e[3]} ${e[4] ? "synced caelestia" : "rainbow"} effect ${e[0]}`
+                keywords: `${e[3]} synced effect ${e[0]}`
             }));
         }
 
-        if (catId === "keyboard-rgb-brightness") {
-            const levels = [
-                [255, "100% — Maximum"],
-                [191, "75% — High"],
-                [128, "50% — Medium"],
-                [64, "25% — Low"],
-                [26, "10% — Dim"],
-                [0, "0% — Off"]
-            ];
-            let closest = 255;
-            let bestDiff = 999;
-            for (const l of levels) {
-                const d = Math.abs(root.kbRgbBrightness - l[0]);
-                if (d < bestDiff) {
-                    bestDiff = d;
-                    closest = l[0];
-                }
-            }
-            return levels.map(l => ({
+        if (catId === "keyboard-rgb-effects-rainbow") {
+            return kbRainbowEffects.map(e => ({
                 kind: "action",
-                id: `kb-brightness:${l[0]}`,
-                category: "Keyboard Brightness",
-                title: l[1],
-                subtitle: `Set GMMK Pro backlight brightness to ${Math.round(l[0] * 100 / 255)}%`,
-                icon: l[0] === 0 ? "brightness_low" : (l[0] >= 191 ? "brightness_high" : "brightness_medium"),
-                checked: closest === l[0],
-                keywords: `brightness ${l[1]}`
-            }));
-        }
-
-        if (catId === "keyboard-rgb-speed") {
-            const speeds = [
-                [255, "Very Fast (100%)"],
-                [191, "Fast (75%)"],
-                [128, "Medium (50%)"],
-                [64, "Slow (25%)"],
-                [24, "Very Slow (10%)"]
-            ];
-            let closest = 128;
-            let bestDiff = 999;
-            for (const s of speeds) {
-                const d = Math.abs(root.kbRgbSpeed - s[0]);
-                if (d < bestDiff) {
-                    bestDiff = d;
-                    closest = s[0];
-                }
-            }
-            return speeds.map(s => ({
-                kind: "action",
-                id: `kb-speed:${s[0]}`,
-                category: "Keyboard Speed",
-                title: s[1],
-                subtitle: `Set QMK effect animation speed to ${Math.round(s[0] * 100 / 255)}%`,
-                icon: "speed",
-                checked: closest === s[0],
-                keywords: `speed ${s[1]}`
+                id: `kb-effect:${e[0]}`,
+                category: "Rainbow Effects",
+                title: e[1],
+                subtitle: e[2],
+                icon: "looks",
+                checked: root.kbRgbEffect === e[0],
+                keywords: `${e[3]} rainbow effect ${e[0]}`
             }));
         }
 
@@ -1165,11 +1211,11 @@ Singleton {
         case "open-keyboard-rgb-effects":
             pushView("keyboard-rgb-effects", search);
             break;
-        case "open-keyboard-rgb-brightness":
-            pushView("keyboard-rgb-brightness", search);
+        case "open-keyboard-rgb-effects-synced":
+            pushView("keyboard-rgb-effects-synced", search);
             break;
-        case "open-keyboard-rgb-speed":
-            pushView("keyboard-rgb-speed", search);
+        case "open-keyboard-rgb-effects-rainbow":
+            pushView("keyboard-rgb-effects-rainbow", search);
             break;
         case "kb-mode-scheme":
             runKbRgbAction(["mode", "scheme"], "Keyboard RGB: Scheme Sync", "GMMK Pro now follows Caelestia's palette");

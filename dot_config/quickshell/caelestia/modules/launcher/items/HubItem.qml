@@ -65,11 +65,15 @@ Item {
             spacing: 0
 
             RowLayout {
-                visible: root.isSlider && root.modelData?.id === "kb-brightness-slider"
+                visible: root.isSlider && (root.modelData?.id === "kb-brightness-slider" || root.modelData?.id === "kb-speed-slider")
                 Layout.fillWidth: true
                 spacing: Tokens.spacing.medium
 
+                readonly property bool isSpeed: root.modelData?.id === "kb-speed-slider"
+                readonly property int curVal: isSpeed ? CommandHub.kbRgbSpeed : CommandHub.kbRgbBrightness
+
                 StyledText {
+                    Layout.minimumWidth: 96
                     text: root.modelData?.title ?? ""
                     font: Tokens.font.body.medium
                 }
@@ -79,18 +83,28 @@ Item {
                     Layout.leftMargin: Tokens.spacing.small
                     Layout.rightMargin: Tokens.spacing.small
                     implicitHeight: 14
-                    value: CommandHub.kbRgbBrightness / 255.0
-                    onInteraction: v => CommandHub.setKbRgbBrightnessLive(Math.round(v * 255))
+                    value: parent.curVal / 255.0
+                    onInteraction: v => {
+                        const iv = Math.round(v * 255);
+                        if (parent.isSpeed)
+                            CommandHub.setKbRgbSpeedLive(iv);
+                        else
+                            CommandHub.setKbRgbBrightnessLive(iv);
+                    }
                     onDraggingChanged: {
-                        if (!dragging)
-                            CommandHub.commitKbRgbBrightness(CommandHub.kbRgbBrightness);
+                        if (!dragging) {
+                            if (parent.isSpeed)
+                                CommandHub.commitKbRgbSpeed(CommandHub.kbRgbSpeed);
+                            else
+                                CommandHub.commitKbRgbBrightness(CommandHub.kbRgbBrightness);
+                        }
                     }
                 }
 
                 StyledText {
                     Layout.minimumWidth: 44
                     horizontalAlignment: Text.AlignRight
-                    text: `${Math.round(CommandHub.kbRgbBrightness * 100 / 255)}%`
+                    text: `${Math.round(parent.curVal * 100 / 255)}%`
                     color: Colours.palette.m3primary
                     font: Tokens.font.label.large
                 }
