@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Widgets
 import Caelestia.Config
 import qs.components
+import qs.components.controls
 import qs.services
 import qs.utils
 
@@ -15,6 +16,7 @@ Item {
 
     readonly property bool isApp: modelData?.kind === "app"
     readonly property bool isCategory: modelData?.kind === "category"
+    readonly property bool isSlider: modelData?.kind === "slider"
     readonly property bool isFavouriteApp: isApp && modelData?.entry && Strings.testRegexList(GlobalConfig.launcher.favouriteApps, modelData.entry.id)
 
     implicitHeight: Tokens.sizes.launcher.itemHeight
@@ -23,6 +25,7 @@ Item {
     anchors.right: parent?.right
 
     StateLayer {
+        visible: !root.isSlider
         radius: Tokens.rounding.large
         onClicked: CommandHub.activateItem(root.modelData, root.list.search, root.list.screenState)
     }
@@ -59,18 +62,42 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 0
+            spacing: root.isSlider ? 4 : 0
 
-            StyledText {
+            RowLayout {
                 Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: root.modelData?.title ?? ""
-                font: Tokens.font.body.medium
+                spacing: Tokens.spacing.small
+
+                StyledText {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: root.modelData?.title ?? ""
+                    font: Tokens.font.body.medium
+                }
+
+                StyledText {
+                    visible: root.isSlider && root.modelData?.id === "kb-brightness-slider"
+                    text: `${Math.round(CommandHub.kbRgbBrightness * 100 / 255)}%`
+                    color: Colours.palette.m3primary
+                    font: Tokens.font.label.medium
+                }
+            }
+
+            StyledSlider {
+                visible: root.isSlider && root.modelData?.id === "kb-brightness-slider"
+                Layout.fillWidth: true
+                implicitHeight: 18
+                value: CommandHub.kbRgbBrightness / 255.0
+                onInteraction: v => CommandHub.setKbRgbBrightnessLive(Math.round(v * 255))
+                onDraggingChanged: {
+                    if (!dragging)
+                        CommandHub.commitKbRgbBrightness(CommandHub.kbRgbBrightness);
+                }
             }
 
             StyledText {
                 Layout.fillWidth: true
-                visible: !!(root.modelData?.subtitle)
+                visible: !root.isSlider && !!(root.modelData?.subtitle)
                 elide: Text.ElideRight
                 text: root.modelData?.subtitle ?? ""
                 color: Colours.palette.m3outline

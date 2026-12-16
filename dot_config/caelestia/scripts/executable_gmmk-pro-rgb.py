@@ -105,6 +105,14 @@ QMK_EFFECTS: list[tuple[int, str, str]] = [
 
 EFFECT_NAME_MAP: dict[int, str] = {eid: name for eid, name, _ in QMK_EFFECTS}
 
+# QMK effects that ignore the board's Hue/Saturation (fixed rainbow/procedural colors)
+RAINBOW_ONLY_EFFECTS: set[int] = {
+    0, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 28, 29, 30, 31, 32, 41, 42
+}
+
+# Effects that stay dark until keys are pressed (poor default for ambient Living Sync)
+REACTIVE_DARK_EFFECTS: set[int] = {33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44}
+
 
 def find_via_hidraw() -> tuple[str | None, bool]:
     """Return (device_path, has_rw_permission) for the GMMK Pro VIA Raw HID node."""
@@ -639,14 +647,14 @@ def main() -> int:
             return 2
         new_mode = args[1]
         st = load_state()
-        # Capture current brightness before entering living mode so we can restore it cleanly
         path, perm = find_via_hidraw()
-        if path and perm and st.get("mode") != "living":
+        cur_rgb = None
+        if path and perm:
             dev = ViaDevice(path)
             try:
-                rgb = dev.get_rgb_state()
-                if rgb and rgb["brightness"] > 0:
-                    st["baseBrightness"] = rgb["brightness"]
+                cur_rgb = dev.get_rgb_state()
+                if cur_rgb and st.get("mode") != "living" and cur_rgb["brightness"] > 0:
+                    st["baseBrightness"] = cur_rgb["brightness"]
             finally:
                 dev.close()
         st["mode"] = new_mode
@@ -661,14 +669,29 @@ def main() -> int:
                 finally:
                     dev.close()
         else:
-            if new_mode == "scheme":
-                apply_scheme_once()
-                if path and perm:
-                    dev = ViaDevice(path)
-                    try:
+            if path and perm:
+                dev = ViaDevice(path)
+                try:
+                    cur_eff = cur_rgb["effect"] if cur_rgb else 1
+                    if new_mode == "scheme":
+                        # If currently on a fixed-rainbow effect (which ignores Hue/Sat),
+                        # switch to its Caelestia-tinted counterpart or Solid Color.
+                        if cur_eff == 42:
+                            dev.set_effect(44, save=True)  # Multisplash -> Solid Multisplash
+                        elif cur_eff == 41:
+                            dev.set_effect(43, save=True)  # Splash -> Solid Splash
+                        elif cur_eff in RAINBOW_ONLY_EFFECTS:
+                            dev.set_effect(1, save=True)   # -> Solid Color
+                        apply_scheme_once(dev)
                         dev.set_brightness(int(st.get("baseBrightness", 255)), save=False)
-                    finally:
-                        dev.close()
+                    elif new_mode == "living":
+                        # Living Sync flows ambient palette waves across the whole board;
+                        # switch off rainbow-only / dark-reactive effects onto Solid Color (1).
+                        if cur_eff in RAINBOW_ONLY_EFFECTS or cur_eff in REACTIVE_DARK_EFFECTS:
+                            dev.set_effect(1, save=True)
+                        apply_scheme_once(dev)
+                finally:
+                    dev.close()
             start_daemon_bg()
         print(json.dumps(get_status()))
         return 0
@@ -690,10 +713,11 @@ def main() -> int:
         print(json.dumps(get_status()))
         return 0
 
-    if cmd == "brightness":
+    if cmd in ("brightness", "brightness-live"):
         if len(args) < 2:
             return 2
         val = max(0, min(255, int(args[1])))
+        save_eeprom = (cmd == "brightness")
         st = load_state()
         st["baseBrightness"] = val
         save_state(st)
@@ -701,10 +725,11 @@ def main() -> int:
         if path and perm:
             dev = ViaDevice(path)
             try:
-                dev.set_brightness(val, save=True)
+                dev.set_brightness(val, save=save_eeprom)
             finally:
                 dev.close()
-        print(json.dumps(get_status()))
+        if save_eeprom:
+            print(json.dumps(get_status()))
         return 0
 
     if cmd == "speed":
