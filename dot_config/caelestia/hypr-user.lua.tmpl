@@ -75,6 +75,7 @@ end
 ----   MISC   ----
 ------------------
 -- NVIDIA + Quickshell stability safeguard (prevents VRR flicker on desktop)
+-- + HYTE Y70 Touch (ILITEK-TOUCH) bound to DP-1 with portrait rotation & edge workspace swipe
 hl.config({
     misc = {
         vrr = 0,
@@ -83,6 +84,17 @@ hl.config({
         kb_layout    = "us",
         follow_mouse = 1,
         sensitivity  = 0,
+        touchdevice  = {
+            enabled   = true,
+            output    = "DP-1",
+            transform = 3,
+        },
+    },
+    gestures = {
+        workspace_swipe_touch        = true,
+        workspace_swipe_distance     = 260,
+        workspace_swipe_cancel_ratio = 0.20,
+        workspace_swipe_create_new   = false,
     },
 })
 {{- else if .isLaptop }}
