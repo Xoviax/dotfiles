@@ -468,15 +468,6 @@ Singleton {
             return [
                 {
                     kind: "action",
-                    id: "webapp-install",
-                    category: "Install",
-                    title: "Install Web App",
-                    subtitle: "Create a standalone web app with auto-icon & dashboardicons.com",
-                    icon: "web",
-                    keywords: "webapp web app pwa website shortcut dashboardicons browser"
-                },
-                {
-                    kind: "action",
                     id: "pkg-install",
                     category: "Install",
                     title: "Install Package (Arch / AUR)",
@@ -492,6 +483,15 @@ Singleton {
                     subtitle: "Browse and install apps from Flathub",
                     icon: "inventory_2",
                     keywords: "flatpak flathub install app"
+                },
+                {
+                    kind: "action",
+                    id: "webapp-install",
+                    category: "Install",
+                    title: "Install Web App",
+                    subtitle: "Create a standalone web app with auto-icon & dashboardicons.com",
+                    icon: "web",
+                    keywords: "webapp web app pwa website shortcut dashboardicons browser"
                 }
             ];
         }
