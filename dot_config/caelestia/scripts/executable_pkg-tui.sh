@@ -4,6 +4,11 @@
 
 set -uo pipefail
 
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+
 SELF="$(readlink -f "$0")"
 
 if [[ "${1:-}" == "--launch" ]]; then

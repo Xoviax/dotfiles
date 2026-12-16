@@ -12,6 +12,10 @@ export XDG_SESSION_DESKTOP=Hyprland
 
 # ############# Others #############
 export _JAVA_AWT_WM_NONREPARENTING=1
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
 
 # Hybrid GPU: resolve PCI symlinks to /dev/dri/card* (no colons in paths)
 # Intel UHD 630 primary (eDP-1), NVIDIA RTX 2060 secondary (external outputs)
