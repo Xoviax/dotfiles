@@ -527,8 +527,13 @@ class AsusAuraMainboardHid:
                 ]
 
             self._set_gen1()
+            time.sleep(0.02)
             if enter_direct:
-                self._send_effect(self.effect_channel, AURA_MODE_DIRECT, False)
+                # AULA3-AR32 mainboard effect channel varies across revisions (0 vs 3 vs 4);
+                # put channels 0..4 into Direct Mode so the onboard logo always accepts 0x40/0x84 frames.
+                for ch in range(5):
+                    self._send_effect(ch, AURA_MODE_DIRECT, False)
+                    time.sleep(0.005)
             return True
         except Exception:
             self.close()
@@ -564,7 +569,9 @@ class AsusAuraMainboardHid:
         if self.fd < 0:
             return
         try:
-            self._send_effect(self.effect_channel, mode, False)
+            for ch in range(5):
+                self._send_effect(ch, mode, False)
+                time.sleep(0.005)
         except OSError:
             pass
 
