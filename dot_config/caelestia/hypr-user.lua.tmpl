@@ -187,9 +187,16 @@ hl.window_rule({
     match            = { class = "^(sysmon-tclock|sysmon-weather|sysmon-btop)$" },
     workspace        = "10 silent",
     float            = false,
-    no_focus         = true,
     no_initial_focus = true,
     no_follow_mouse  = true,
+})
+-- Applied by hyte_y70_display.sh *after* startup tiling/splitratio finishes so
+-- focuswindow/preselect/splitratio still work on boot, then widgets stay locked
+-- (and remain locked across hyprctl reload).
+hl.window_rule({
+    name     = "hyte-y70-sysmon-lock",
+    match    = { tag = "sysmon_locked" },
+    no_focus = true,
 })
 {{- end }}
 

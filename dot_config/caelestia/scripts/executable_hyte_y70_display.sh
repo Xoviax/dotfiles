@@ -17,6 +17,9 @@ dispatch() {
             focuswindow)
                 hyprctl dispatch "hl.dsp.focus({ window = \"$2\" })"
                 ;;
+            tagwindow)
+                hyprctl dispatch "hl.dsp.window.tag({ tag = \"$2\", window = \"$3\" })"
+                ;;
             togglespecialworkspace)
                 hyprctl dispatch "hl.dsp.workspace.toggle_special(\"$2\")"
                 ;;
@@ -138,5 +141,11 @@ dispatch layoutmsg "splitratio -0.53"
 dispatch focuswindow "class:^sysmon-tclock$"
 dispatch layoutmsg "splitratio -0.72"
 
-# 7. Return to starting workspace
+# 7. Lock all three widgets against accidental focus/close/move
+#    (matched by the hyte-y70-sysmon-lock rule in hypr-user.lua)
+dispatch tagwindow "+sysmon_locked" "class:^sysmon-tclock$"
+dispatch tagwindow "+sysmon_locked" "class:^sysmon-weather$"
+dispatch tagwindow "+sysmon_locked" "class:^sysmon-btop$"
+
+# 8. Return to starting workspace
 dispatch workspace "$START_WS"
