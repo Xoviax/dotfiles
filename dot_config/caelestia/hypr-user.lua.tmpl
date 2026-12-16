@@ -214,15 +214,6 @@ hl.on("hyprland.start", function()
     -- Auto-restore per-topology display layouts & prevent black screen on external disconnect
     hl.exec_cmd("~/.config/caelestia/scripts/display-profiles.py watch")
 {{- end }}
--- Floating centered TUI windows (package install/remove/update & dotfiles shell)
-hl.window_rule({
-    name   = "caelestia-tui-float",
-    match  = { class = "^caelestia-tui$" },
-    float  = true,
-    size   = "{{ if .isDesktop }}1120 720{{ else }}980 640{{ end }}",
-    center = true,
-})
-
 {{- if .enableWaywallen }}
     -- Launch Waywallen live wallpaper daemon + Caelestia Material 3 theme sync (if installed)
     hl.exec_cmd("command -v waywallen >/dev/null 2>&1 && waywallen --display-backend layer-shell --no-ui")
@@ -233,6 +224,8 @@ hl.window_rule({
     hl.exec_cmd("~/.config/caelestia/scripts/clipsync.py daemon")
 {{- end }}
 {{- if .isDesktop }}
+    -- Restore custom Caelestia living PC RGB sync via OpenLinkHub if enabled
+    hl.exec_cmd("~/.config/caelestia/scripts/openlinkhub-rgb.py autostart")
     -- Re-upload Kitty ANSI palette after NVIDIA suspend/resume so tclock digits never turn black
     hl.exec_cmd("~/.config/caelestia/scripts/kitty-wake-restore.sh watch")
     -- Ensure swaync doesn't steal org.freedesktop.Notifications via D-Bus race on boot

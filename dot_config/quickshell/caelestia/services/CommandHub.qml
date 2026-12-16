@@ -3,6 +3,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
+import Caelestia
 import Caelestia.Config
 import Caelestia.Services
 import Caelestia.State
@@ -16,6 +18,7 @@ Singleton {
     property bool hubMode: true
     property var navStack: []
     property int stateTick: 0
+    property bool pcRgbEnabled: false
 
     readonly property string currentView: navStack.length > 0 ? navStack[navStack.length - 1] : "root"
     readonly property string homeDir: Quickshell.env("HOME")
@@ -102,6 +105,51 @@ Singleton {
             navStack = [];
     }
 
+    function refreshPcRgbStatus(): void {
+        if (isLaptopHost || rgbStatusProc.running)
+            return;
+        rgbStatusProc.running = true;
+    }
+
+    function togglePcRgb(): void {
+        if (isLaptopHost || rgbToggleProc.running)
+            return;
+        rgbToggleProc.running = true;
+    }
+
+    Process {
+        id: rgbStatusProc
+        command: [`${root.scriptsDir}/openlinkhub-rgb.py`, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const data = JSON.parse(text);
+                    root.pcRgbEnabled = !!(data.enabled || data.running);
+                    root.stateTick++;
+                } catch (e) {}
+            }
+        }
+    }
+
+    Process {
+        id: rgbToggleProc
+        command: [`${root.scriptsDir}/openlinkhub-rgb.py`, "toggle"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const data = JSON.parse(text);
+                    root.pcRgbEnabled = !!(data.enabled || data.running);
+                    root.stateTick++;
+                    Toaster.toast(
+                        root.pcRgbEnabled ? "PC RGB Sync enabled" : "PC RGB Sync disabled",
+                        root.pcRgbEnabled ? "Fans, AIO & RAM now follow Caelestia's living palette" : "Restored your OpenLinkHub profiles",
+                        "flare"
+                    );
+                } catch (e) {}
+            }
+        }
+    }
+
     function toggleHub(): void {
         const screenState = ShellState.forActive();
         if (!screenState)
@@ -114,6 +162,7 @@ Singleton {
         navStack = [];
         stateTick++;
         Schemes.reload();
+        refreshPcRgbStatus();
         screenState.launcher = true;
     }
 
@@ -125,6 +174,7 @@ Singleton {
         navStack = [];
         stateTick++;
         Schemes.reload();
+        refreshPcRgbStatus();
         screenState.launcher = true;
     }
 
@@ -181,6 +231,7 @@ Singleton {
         const _gm = RuntimeState.gameMode;
         const _dnd = PersistentState.doNotDisturb;
         const _vpn = VPN.connected;
+        const _rgb = root.pcRgbEnabled;
         const _tick = stateTick;
         void _tick;
 
@@ -245,6 +296,19 @@ Singleton {
                     keywords: "dark light mode theme appearance"
                 }
             ];
+            if (!isLaptopHost) {
+                items.push({
+                    kind: "action",
+                    id: "toggle-pc-rgb",
+                    category: "Appearance",
+                    title: "PC RGB Sync (OpenLinkHub)",
+                    subtitle: _rgb ? "Disable living Caelestia RGB & restore OpenLinkHub profiles" : "Sync fans, AIO & RAM with Caelestia's living palette",
+                    icon: "flare",
+                    badge: _rgb ? "On" : "Off",
+                    badgeActive: _rgb,
+                    keywords: "rgb icue openlinkhub corsair fans aio ram lighting led sync"
+                });
+            }
             if (isLaptopHost) {
                 items.push(
                     {
@@ -780,6 +844,9 @@ Singleton {
         case "toggle-mode":
             Colours.setMode(Colours.currentLight ? "dark" : "light");
             stateTick++;
+            break;
+        case "toggle-pc-rgb":
+            togglePcRgb();
             break;
         case "toggle-opacity":
             if (screenState)
