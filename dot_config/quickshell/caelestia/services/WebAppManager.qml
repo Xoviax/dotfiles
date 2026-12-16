@@ -55,6 +55,8 @@ Singleton {
             id: win
 
             property string activeTab: "install" // "install" | "installed"
+            property string editingDesktopPath: ""
+            readonly property bool isEditing: editingDesktopPath.length > 0
             property bool pickingIcon: false
             property bool promptedForIcon: false
             property bool manualIconSelected: false
@@ -64,8 +66,17 @@ Singleton {
             property bool isolatedProfile: false
 
             property string iconUrl: ""
-            property string iconSource: "none" // "none" | "dashboardicons" | "website" | "manual"
+            property string iconSource: "none" // "none" | "dashboardicons" | "website" | "manual" | "existing"
             property string iconLabel: ""
+            readonly property string previewIconSource: {
+                if (!iconUrl)
+                    return "";
+                if (iconUrl.startsWith("http://") || iconUrl.startsWith("https://") || iconUrl.startsWith("file://"))
+                    return iconUrl;
+                if (iconUrl.startsWith("/"))
+                    return `file://${iconUrl}`;
+                return Quickshell.iconPath(iconUrl, "applications-internet");
+            }
             property bool resolvingIcon: false
             property bool resolveAttempted: false
             property bool pendingInstallAfterResolve: false
@@ -131,6 +142,45 @@ Singleton {
                 iconSearchProc.running = true;
             }
 
+            function resetForm(): void {
+                editingDesktopPath = "";
+                nameField.text = "";
+                urlField.text = "";
+                nameField.isError = false;
+                urlField.isError = false;
+                iconUrl = "";
+                iconSource = "none";
+                iconLabel = "";
+                manualIconSelected = false;
+                resolveAttempted = false;
+                resolvingIcon = false;
+                pendingInstallAfterResolve = false;
+                isolatedProfile = false;
+                statusError = "";
+            }
+
+            function startEdit(app: var): void {
+                if (!app)
+                    return;
+                editingDesktopPath = app.desktop_path || "";
+                nameField.text = app.name || "";
+                urlField.text = app.url || "";
+                nameField.isError = false;
+                urlField.isError = false;
+                if (app.browser_id && browsers.some(b => b.id === app.browser_id))
+                    selectedBrowser = app.browser_id;
+                isolatedProfile = !!app.isolated;
+                iconUrl = app.icon || "";
+                iconSource = iconUrl ? "existing" : "none";
+                iconLabel = iconUrl ? "Current icon" : "";
+                manualIconSelected = !!iconUrl;
+                resolveAttempted = true;
+                statusError = "";
+                activeTab = "install";
+                pickingIcon = false;
+                Qt.callLater(() => nameField.forceActiveFocus());
+            }
+
             function performInstall(allowNoIcon: bool): void {
                 statusError = "";
                 const name = nameField.text.trim();
@@ -169,7 +219,8 @@ Singleton {
                     url: url,
                     browser: selectedBrowser,
                     icon_url: iconUrl,
-                    isolated: isolatedProfile
+                    isolated: isolatedProfile,
+                    existing_desktop_path: editingDesktopPath
                 });
                 installProc.command = [backendScript, "install", payload];
                 installProc.running = true;
@@ -275,13 +326,20 @@ Singleton {
                         try {
                             const data = JSON.parse(text);
                             if (data.ok) {
+                                if (data.edited) {
+                                    Toaster.toast("Web app updated", `${data.name} changes saved`, "edit");
+                                    win.resetForm();
+                                    win.loadInstalled();
+                                    win.activeTab = "installed";
+                                    return;
+                                }
                                 Toaster.toast("Web app installed", `${data.name} is ready in your launcher`, "web");
                                 root.close();
                                 return;
                             }
-                            win.statusError = data.error || "Failed to install web app.";
+                            win.statusError = data.error || "Failed to save web app.";
                         } catch (e) {
-                            win.statusError = "Unexpected error while installing web app.";
+                            win.statusError = "Unexpected error while saving web app.";
                         }
                     }
                 }
@@ -354,6 +412,9 @@ Singleton {
                     if (win.pickingIcon) {
                         win.pickingIcon = false;
                         win.promptedForIcon = false;
+                    } else if (win.isEditing) {
+                        win.resetForm();
+                        win.activeTab = "installed";
                     } else {
                         root.close();
                     }
@@ -374,20 +435,25 @@ Singleton {
                         spacing: Tokens.spacing.small
 
                         IconButton {
-                            visible: win.pickingIcon
+                            visible: win.pickingIcon || win.isEditing
                             icon: "arrow_back"
                             type: IconButton.Tonal
                             isRound: true
                             inactiveColour: Colours.tPalette.m3surfaceContainerHigh
                             inactiveOnColour: Colours.palette.m3onSurface
                             onClicked: {
-                                win.pickingIcon = false;
-                                win.promptedForIcon = false;
+                                if (win.pickingIcon) {
+                                    win.pickingIcon = false;
+                                    win.promptedForIcon = false;
+                                } else {
+                                    win.resetForm();
+                                    win.activeTab = "installed";
+                                }
                             }
                         }
 
                         MaterialIcon {
-                            visible: !win.pickingIcon
+                            visible: !win.pickingIcon && !win.isEditing
                             text: "web"
                             color: Colours.palette.m3primary
                             fontStyle: Tokens.font.icon.large
@@ -401,7 +467,9 @@ Singleton {
                             StyledText {
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
-                                text: win.pickingIcon ? "Choose Icon · dashboardicons.com" : "Web Apps"
+                                text: win.pickingIcon
+                                    ? "Choose Icon · dashboardicons.com"
+                                    : (win.isEditing ? "Edit Web App" : "Web Apps")
                                 font: Tokens.font.title.small
                             }
 
@@ -412,15 +480,17 @@ Singleton {
                                     ? (win.promptedForIcon
                                         ? "Couldn't detect an icon automatically — pick one below or skip"
                                         : `Search ${win.totalCatalogIcons > 0 ? win.totalCatalogIcons + "+" : "2,000+"} icons or paste a custom URL / file path`)
-                                    : "Create standalone web apps with automatic icon lookup"
+                                    : (win.isEditing
+                                        ? "Update name, URL, browser, profile, or icon"
+                                        : "Create standalone web apps with automatic icon lookup")
                                 color: win.pickingIcon && win.promptedForIcon ? Colours.palette.m3tertiary : Colours.palette.m3onSurfaceVariant
                                 font: Tokens.font.label.small
                             }
                         }
 
-                        // Install / Installed segmented toggle (hidden while in icon picker)
+                        // Install / Installed segmented toggle (hidden while in icon picker or editing)
                         RowLayout {
-                            visible: !win.pickingIcon
+                            visible: !win.pickingIcon && !win.isEditing
                             spacing: Tokens.spacing.extraSmall
 
                             IconTextButton {
@@ -431,6 +501,7 @@ Singleton {
                                 verticalPadding: Tokens.padding.extraSmall
                                 horizontalPadding: Tokens.padding.medium
                                 onClicked: {
+                                    win.resetForm();
                                     win.activeTab = "install";
                                     Qt.callLater(() => nameField.forceActiveFocus());
                                 }
@@ -528,8 +599,8 @@ Singleton {
                                     Image {
                                         anchors.fill: parent
                                         anchors.margins: 8
-                                        source: win.iconUrl
-                                        visible: win.iconUrl.length > 0 && status === Image.Ready
+                                        source: win.previewIconSource
+                                        visible: win.previewIconSource.length > 0 && status === Image.Ready
                                         asynchronous: true
                                         mipmap: true
                                         fillMode: Image.PreserveAspectFit
@@ -537,7 +608,7 @@ Singleton {
 
                                     MaterialIcon {
                                         anchors.centerIn: parent
-                                        visible: win.iconUrl.length === 0
+                                        visible: win.previewIconSource.length === 0
                                         text: win.resolvingIcon ? "sync" : "language"
                                         color: win.resolveAttempted && !win.iconUrl ? Colours.palette.m3tertiary : Colours.palette.m3onSurfaceVariant
                                         fontStyle: Tokens.font.icon.large
@@ -554,6 +625,8 @@ Singleton {
                                         text: {
                                             if (win.resolvingIcon)
                                                 return "Looking up app icon...";
+                                            if (win.iconSource === "existing")
+                                                return "Current web app icon";
                                             if (win.iconSource === "dashboardicons")
                                                 return `Icon matched · ${win.iconLabel}`;
                                             if (win.iconSource === "website")
@@ -571,6 +644,8 @@ Singleton {
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         text: {
+                                            if (win.iconSource === "existing")
+                                                return win.iconUrl;
                                             if (win.iconSource === "dashboardicons")
                                                 return "Auto-matched from dashboardicons.com";
                                             if (win.iconSource === "website")
@@ -705,17 +780,24 @@ Singleton {
                             }
 
                             TextButton {
-                                text: "Cancel"
+                                text: win.isEditing ? "Cancel" : "Close"
                                 inactiveColour: Colours.tPalette.m3surfaceContainerHigh
                                 inactiveOnColour: Colours.palette.m3onSurface
                                 verticalPadding: Tokens.padding.small
                                 horizontalPadding: Tokens.padding.large
-                                onClicked: root.close()
+                                onClicked: {
+                                    if (win.isEditing) {
+                                        win.resetForm();
+                                        win.activeTab = "installed";
+                                    } else {
+                                        root.close();
+                                    }
+                                }
                             }
 
                             IconTextButton {
-                                icon: win.installing ? "sync" : "download"
-                                text: win.installing ? "Installing..." : "Install Web App"
+                                icon: win.installing ? "sync" : (win.isEditing ? "save" : "download")
+                                text: win.installing ? (win.isEditing ? "Saving..." : "Installing...") : (win.isEditing ? "Save Changes" : "Install Web App")
                                 enabled: !win.installing
                                 inactiveColour: Colours.palette.m3primary
                                 inactiveOnColour: Colours.palette.m3onPrimary
@@ -966,6 +1048,12 @@ Singleton {
                                         }
 
                                         IconButton {
+                                            icon: "edit"
+                                            type: IconButton.Text
+                                            onClicked: win.startEdit(appRow.modelData)
+                                        }
+
+                                        IconButton {
                                             icon: "delete_outline"
                                             type: IconButton.Text
                                             inactiveOnColour: Colours.palette.m3error
@@ -999,6 +1087,7 @@ Singleton {
                                 verticalPadding: Tokens.padding.small
                                 horizontalPadding: Tokens.padding.large
                                 onClicked: {
+                                    win.resetForm();
                                     win.activeTab = "install";
                                     Qt.callLater(() => nameField.forceActiveFocus());
                                 }

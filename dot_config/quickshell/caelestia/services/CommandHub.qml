@@ -438,10 +438,10 @@ Singleton {
                     kind: "action",
                     id: "webapp-remove",
                     category: "Remove",
-                    title: "Remove Web App",
-                    subtitle: "Manage and uninstall installed web apps",
+                    title: "Manage / Edit / Remove Web Apps",
+                    subtitle: "Edit, launch, or uninstall installed web apps",
                     icon: "web_asset_off",
-                    keywords: "webapp web app pwa remove uninstall delete"
+                    keywords: "webapp web app pwa edit manage remove uninstall delete"
                 },
                 {
                     kind: "action",

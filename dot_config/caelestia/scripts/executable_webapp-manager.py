@@ -405,6 +405,7 @@ def cmd_install(payload_json: str) -> dict:
     browser_id = (payload.get("browser") or "chromium").strip()
     icon_source = (payload.get("icon_url") or "").strip()
     isolated = bool(payload.get("isolated", False))
+    existing_desktop_str = (payload.get("existing_desktop_path") or "").strip()
 
     if not name:
         return {"ok": False, "error": "App name is required"}
@@ -418,23 +419,54 @@ def cmd_install(payload_json: str) -> dict:
     if not browser:
         return {"ok": False, "error": "No supported browser found"}
 
-    slug = norm_slug(name) or "webapp"
-    wm_class = f"WebApp-{slug}"
     APPS_DIR.mkdir(parents=True, exist_ok=True)
-    desktop_path = APPS_DIR / f"{wm_class}.desktop"
+    existing_path: Path | None = None
+    existing_profile_dir = ""
+    existing_icon = ""
+    existing_wm_class = ""
+
+    if existing_desktop_str:
+        cand = Path(existing_desktop_str).resolve()
+        if cand.parent == APPS_DIR.resolve() and cand.suffix == ".desktop" and cand.is_file():
+            existing_path = cand
+            try:
+                cp = configparser.RawConfigParser(interpolation=None)
+                cp.read_string(cand.read_text(encoding="utf-8", errors="ignore"))
+                sec = cp["Desktop Entry"]
+                existing_icon = sec.get("Icon", "")
+                existing_wm_class = sec.get("StartupWMClass", "")
+                m = re.search(r'--user-data-dir="?([^"\s]+)"?', sec.get("Exec", ""))
+                if m:
+                    existing_profile_dir = m.group(1)
+            except Exception:
+                pass
+
+    slug = norm_slug(name) or "webapp"
+    if existing_path:
+        desktop_path = existing_path
+        wm_class = existing_wm_class or existing_path.stem
+    else:
+        wm_class = f"WebApp-{slug}"
+        desktop_path = APPS_DIR / f"{wm_class}.desktop"
 
     icon_path = "applications-internet"
     if icon_source:
-        try:
-            icon_path = save_icon_asset(icon_source, slug)
-        except Exception as exc:
-            return {"ok": False, "error": f"Failed to download icon: {exc}"}
+        if existing_path and icon_source == existing_icon:
+            icon_path = existing_icon
+        else:
+            try:
+                icon_path = save_icon_asset(icon_source, slug)
+            except Exception as exc:
+                return {"ok": False, "error": f"Failed to download icon: {exc}"}
 
     safe_url = url.replace('"', "%22")
     profile_arg = ""
     if browser["chromium"]:
         if isolated:
-            pdir = PROFILES_DIR / slug
+            if existing_profile_dir:
+                pdir = Path(existing_profile_dir)
+            else:
+                pdir = PROFILES_DIR / slug
             pdir.mkdir(parents=True, exist_ok=True)
             profile_arg = f' --user-data-dir="{pdir}"'
         exec_line = f'{browser["bin"]} --app="{safe_url}" --class={wm_class} --name={wm_class}{profile_arg}'
@@ -467,11 +499,21 @@ def cmd_install(payload_json: str) -> dict:
 
     return {
         "ok": True,
+        "edited": bool(existing_path),
         "name": name,
         "url": url,
         "desktop_path": str(desktop_path),
         "icon_path": icon_path,
     }
+
+
+def detect_browser_id(exec_val: str, browser_name: str) -> str:
+    low_exec = (exec_val or "").lower()
+    low_name = (browser_name or "").lower()
+    for b in BROWSERS:
+        if b["bin"] in low_exec or b["name"].lower() == low_name or b["id"] == low_name:
+            return b["id"]
+    return BROWSERS[0]["id"]
 
 
 def cmd_list() -> dict:
@@ -499,18 +541,24 @@ def cmd_list() -> dict:
         except Exception:
             continue
         name = sec.get("Name", f.stem)
+        exec_val = sec.get("Exec", "")
         url = sec.get("X-WebApp-URL", "")
         if not url:
-            m = re.search(r'--app="?([^"\s]+)"?', sec.get("Exec", ""))
+            m = re.search(r'--app="?([^"\s]+)"?', exec_val)
             if m:
                 url = m.group(1)
+        browser_name = sec.get("X-WebApp-Browser", "Browser")
+        isolated_str = sec.get("X-WebApp-Isolated", "").strip().lower()
+        isolated = isolated_str == "true" or ("--user-data-dir=" in exec_val)
         items.append({
             "desktop_path": str(f),
             "name": name,
             "url": url,
             "icon": sec.get("Icon", "applications-internet"),
-            "browser": sec.get("X-WebApp-Browser", "Browser"),
-            "exec": sec.get("Exec", ""),
+            "browser": browser_name,
+            "browser_id": detect_browser_id(exec_val, browser_name),
+            "isolated": isolated,
+            "exec": exec_val,
         })
 
     items.sort(key=lambda x: x["name"].lower())
