@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import Caelestia.Blobs
 import Caelestia.Config
 import M3Shapes
 
@@ -186,6 +187,7 @@ ShellRoot {
 
             screen: modelData
             color: "transparent"
+            contentItem.Config.screen: modelData.name
             contentItem.Tokens.screen: modelData.name
 
             readonly property var expressiveCurve: contentItem.Tokens.anim.expressiveDefaultSpatial
@@ -288,10 +290,12 @@ ShellRoot {
             property bool revealed: false
             property bool peekActive: false
             property bool ready: false
-            property real revealProgress: revealed ? 1.0 : 0.0
+            // Exact 1:1 Caelestia Launcher/Dashboard offsetScale spring driver (1 = closed, 0 = open)
+            property real offsetScale: revealed ? 0 : 1
+            readonly property real revealProgress: 1 - offsetScale
             readonly property bool pointerInside: !isTouchOnly && (topHover.hovered || notchHover.hovered)
 
-            Behavior on revealProgress {
+            Behavior on offsetScale {
                 NumberAnimation {
                     duration: win.expressiveDuration
                     easing: win.expressiveCurve
@@ -417,43 +421,31 @@ ShellRoot {
                 }
             }
 
-            // 1:1 Caelestia bar innerWidth (36px) sizing + seamless top-border integration
+            // 1:1 Caelestia Launcher/Dashboard GPU SDF metaball notch (Caelestia.Blobs)
             // When hasFullscreen is true (Caelestia's 10px frame retracts), morphs into a sleek
             // floating Dynamic Island pill with no squared-off top bridge or orphaned ears.
             readonly property int borderH: root.borderThickness
             readonly property int innerHeight: 36
-            readonly property int topPadding: 2
-            readonly property int outerPadding: 6
-            readonly property int flareRadius: 18
-            readonly property int bottomRadius: 20
+            readonly property int topPadding: 4
+            readonly property int outerPadding: 8
             readonly property int floatTopMargin: 10
             readonly property int floatPad: 5
-            readonly property int shadowPad: 24
+            readonly property int shadowPad: 28
             readonly property int minHoverWidth: 280
 
             readonly property real bodyWidth: pillContainer.implicitWidth + outerPadding * 2
-            readonly property real notchWidth: bodyWidth + flareRadius * 2
             readonly property real fullProtrusion: topPadding + innerHeight + outerPadding
             readonly property real notchHeight: borderH + fullProtrusion
+            readonly property real blobStageWidth: Math.min(win.modelData.width - 40, Math.max(bodyWidth + 140, minHoverWidth))
 
             readonly property real floatWidth: pillContainer.implicitWidth + floatPad * 2
             readonly property real floatHeight: innerHeight + floatPad * 2
 
-            // Live animated protrusion & corner radii (supports Material 3 spring overshoot past 1.0
-            // while keeping concave flares anchored tangentially at y = borderH)
-            readonly property real posProgress: Math.max(0, revealProgress)
-            readonly property real overshoot: Math.max(0, revealProgress - 1.0)
-            readonly property real curProtrusion: fullProtrusion * posProgress
-            readonly property real curHeight: borderH + curProtrusion
-            readonly property real curFlare: Math.min(flareRadius, flareRadius * posProgress)
-            readonly property real curBottomR: Math.min(bottomRadius, bottomRadius * posProgress)
-            readonly property real squashX: 1.0 - overshoot * 0.28
-            readonly property real stretchY: 1.0 + overshoot * 0.55
-
             // Floating Dynamic Island Y position in fullscreen mode (slides smoothly from above top edge to floatTopMargin)
+            readonly property real posProgress: Math.max(0, revealProgress)
             readonly property real floatY: -floatHeight + (floatTopMargin + floatHeight) * posProgress
 
-            implicitWidth: Math.max(notchWidth, minHoverWidth)
+            implicitWidth: Math.max(blobStageWidth, minHoverWidth)
             implicitHeight: Math.max(notchHeight, floatTopMargin + floatHeight) + shadowPad
 
             // Always mapped; 0px visible visuals when retracted, 4px top-edge hover strip during fullscreen
@@ -464,139 +456,98 @@ ShellRoot {
             Item {
                 id: topSensor
                 anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: win.modelData.name === "DP-1" ? 0 : (win.hasFullscreen ? 4 : (win.borderH + 2))
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: win.minHoverWidth
+                height: win.isTouchOnly ? 0 : (win.hasFullscreen ? 4 : (win.borderH + 2))
 
                 HoverHandler {
                     id: topHover
-                    enabled: win.modelData.name !== "DP-1"
+                    enabled: !win.isTouchOnly
                 }
             }
 
-            // Mode A: Fused top-border notch visuals (only when Caelestia's 10px frame is present)
+            // Mode A: 1:1 Caelestia GPU SDF metaball notch welded into the top border (Caelestia.Blobs)
             Item {
                 id: notchVisuals
                 anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: win.notchWidth
+                width: win.blobStageWidth
                 height: win.implicitHeight
-                visible: !win.hasFullscreen && win.revealProgress > 0.005
+                visible: !win.hasFullscreen && win.offsetScale < 0.999
 
-                // Subtle volume-preserving spring squash-and-stretch anchored at the y=borderH seam
-                transform: Scale {
-                    origin.x: notchVisuals.width / 2
-                    origin.y: win.borderH
-                    xScale: win.squashX
-                    yScale: win.stretchY
+                // Soft deformed drop shadow cast ONLY below y = borderH (zero double-shadow on Caelestia's top border)
+                Item {
+                    x: 0
+                    y: win.borderH
+                    width: parent.width
+                    height: parent.height - win.borderH
+                    clip: true
+                    opacity: Math.max(0, Math.min(1, 1 - win.offsetScale))
+
+                    Item {
+                        x: 0
+                        y: -win.borderH
+                        width: notchVisuals.width
+                        height: notchVisuals.height
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            shadowEnabled: true
+                            blurMax: 15
+                            shadowColor: Qt.alpha(root.m3shadow, 0.7)
+                        }
+
+                        Rectangle {
+                            x: notchBg.x
+                            y: notchBg.y
+                            width: notchBg.implicitWidth
+                            height: notchBg.implicitHeight
+                            radius: notchBg.radius
+                            color: root.m3surface
+
+                            transform: Matrix4x4 {
+                                matrix: notchBg.deformMatrix
+                            }
+                        }
+                    }
                 }
 
-                // Soft drop shadow on the protruding notch body only (fades cleanly with revealProgress)
+                // Real Caelestia.Blobs GPU SDF smooth-union (identical to Launcher/Dashboard in ContentWindow.qml)
                 Item {
                     anchors.fill: parent
-                    opacity: Math.min(1.0, win.posProgress)
-                    layer.enabled: true
-                    layer.effect: MultiEffect {
-                        shadowEnabled: true
-                        blurMax: 15
-                        shadowColor: Qt.alpha(root.m3shadow, 0.7)
-                    }
+                    clip: true
 
-                    Rectangle {
-                        x: win.flareRadius
-                        y: win.borderH
-                        width: win.bodyWidth
-                        height: Math.max(0, win.curProtrusion)
-                        topLeftRadius: 0
-                        topRightRadius: 0
-                        bottomLeftRadius: win.curBottomR
-                        bottomRightRadius: win.curBottomR
+                    BlobGroup {
+                        id: blobGroup
+
                         color: root.m3surface
-                    }
-                }
+                        smoothing: win.contentItem.Config.border.smoothing
 
-                // Unified GPU-rendered notch silhouette (top border bridge + tangential concave flares + rounded body)
-                Shape {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    width: win.notchWidth
-                    height: win.implicitHeight
-                    preferredRendererType: Shape.CurveRenderer
-
-                    ShapePath {
-                        id: notchPath
-                        strokeWidth: 0
-                        strokeColor: "transparent"
-                        fillColor: root.m3surface
-
-                        Behavior on fillColor {
+                        Behavior on color {
                             ColorAnimation { duration: 250 }
                         }
+                    }
 
-                        readonly property real b: win.borderH
-                        readonly property real w: win.notchWidth
-                        readonly property real h: win.curHeight
-                        readonly property real f: win.curFlare
-                        readonly property real r: win.curBottomR
-                        readonly property real bodyLeft: win.flareRadius
-                        readonly property real bodyRight: win.notchWidth - win.flareRadius
+                    // Top border bar that BlobGroup melts seamlessly into notchBg
+                    BlobRect {
+                        group: blobGroup
+                        x: -60
+                        y: -60
+                        implicitWidth: parent.width + 120
+                        implicitHeight: win.borderH + 60
+                        radius: 0
+                    }
 
-                        startX: 0
-                        startY: 0
-                        // Top border bridge spanning notchWidth
-                        PathLine { x: notchPath.w; y: 0 }
-                        PathLine { x: notchPath.w; y: notchPath.b }
-                        PathLine { x: notchPath.bodyRight + notchPath.f; y: notchPath.b }
-                        // Right concave flare (tangential from horizontal border edge into right notch wall)
-                        PathArc {
-                            x: notchPath.bodyRight
-                            y: notchPath.b + notchPath.f
-                            radiusX: notchPath.f
-                            radiusY: notchPath.f
-                            direction: PathArc.Counterclockwise
-                        }
-                        // Right vertical side
-                        PathLine {
-                            x: notchPath.bodyRight
-                            y: notchPath.h - notchPath.r
-                        }
-                        // Bottom-right convex corner
-                        PathArc {
-                            x: notchPath.bodyRight - notchPath.r
-                            y: notchPath.h
-                            radiusX: notchPath.r
-                            radiusY: notchPath.r
-                            direction: PathArc.Clockwise
-                        }
-                        // Bottom edge
-                        PathLine {
-                            x: notchPath.bodyLeft + notchPath.r
-                            y: notchPath.h
-                        }
-                        // Bottom-left convex corner
-                        PathArc {
-                            x: notchPath.bodyLeft
-                            y: notchPath.h - notchPath.r
-                            radiusX: notchPath.r
-                            radiusY: notchPath.r
-                            direction: PathArc.Clockwise
-                        }
-                        // Left vertical side
-                        PathLine {
-                            x: notchPath.bodyLeft
-                            y: notchPath.b + notchPath.f
-                        }
-                        // Left concave flare (tangential from left notch wall into horizontal border edge)
-                        PathArc {
-                            x: notchPath.bodyLeft - notchPath.f
-                            y: notchPath.b
-                            radiusX: notchPath.f
-                            radiusY: notchPath.f
-                            direction: PathArc.Counterclockwise
-                        }
-                        // Close back to top-left
-                        PathLine { x: 0; y: notchPath.b }
-                        PathLine { x: 0; y: 0 }
+                    // Emerging notch panel blob with native Caelestia deformMatrix
+                    BlobRect {
+                        id: notchBg
+
+                        group: blobGroup
+                        x: (parent.width - win.bodyWidth) / 2
+                        y: win.borderH + (-win.fullProtrusion - 5) * win.offsetScale
+                        implicitWidth: win.bodyWidth
+                        implicitHeight: win.fullProtrusion
+                        radius: win.contentItem.Tokens.rounding.extraLarge
+                        deformScale: (0.15 * win.contentItem.Config.appearance.deformScale) / 10000
                     }
                 }
             }
@@ -608,8 +559,8 @@ ShellRoot {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: win.floatWidth + win.shadowPad * 2
                 height: win.implicitHeight
-                visible: win.hasFullscreen && win.revealProgress > 0.005
-                opacity: Math.min(1.0, win.posProgress * 1.35)
+                visible: win.hasFullscreen && win.offsetScale < 0.999
+                opacity: Math.max(0, Math.min(1, (1 - win.offsetScale) * 1.35))
 
                 Item {
                     anchors.fill: parent
@@ -641,15 +592,23 @@ ShellRoot {
                 }
             }
 
-            // Interactive notch container (adapts cleanly between fused top-border notch and floating Dynamic Island)
+            // Interactive notch container (1:1 Caelestia Launcher/Dashboard slide + deformMatrix in normal mode)
             Item {
                 id: notchBody
-                anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
+                y: win.hasFullscreen
+                        ? 0
+                        : (win.borderH + (-win.fullProtrusion - 5) * win.offsetScale)
                 width: win.hasFullscreen ? win.floatWidth : win.bodyWidth
                 height: win.hasFullscreen
-                        ? (win.revealProgress > 0.005 ? Math.max(0, win.floatY + win.floatHeight) : 0)
-                        : win.curHeight
+                        ? (win.offsetScale < 0.999 ? Math.max(0, win.floatY + win.floatHeight) : 0)
+                        : win.fullProtrusion
+                visible: win.offsetScale < 0.999
+                opacity: win.hasFullscreen ? 1 : Math.max(0, 1 - win.offsetScale)
+
+                transform: Matrix4x4 {
+                    matrix: win.hasFullscreen ? Qt.matrix4x4() : notchBg.deformMatrix
+                }
 
                 HoverHandler {
                     id: notchHover
@@ -670,36 +629,21 @@ ShellRoot {
                     }
                 }
 
-                // Clip capsule cleanly against the top edge (y = borderH in normal mode, y = 0 in fullscreen floating mode)
+                // Inner Caelestia workspace capsule (rides in exact lockstep with BlobRect deformMatrix)
                 Item {
-                    x: 0
-                    y: win.hasFullscreen ? 0 : win.borderH
-                    width: parent.width
-                    height: win.hasFullscreen
-                            ? Math.max(0, win.floatY + win.floatHeight)
-                            : Math.max(0, win.curProtrusion)
-                    clip: true
-                    visible: win.revealProgress > 0.005
+                    anchors.fill: parent
 
-                    transform: Scale {
-                        origin.x: width / 2
-                        origin.y: win.hasFullscreen ? (win.floatY + win.floatHeight / 2) : 0
-                        xScale: win.hasFullscreen ? 1.0 : win.squashX
-                        yScale: win.hasFullscreen ? 1.0 : win.stretchY
-                    }
-
-                    // Inner Caelestia workspace capsule (rides smoothly with the emerging notch or floating island)
                     Rectangle {
                         id: pillContainer
                         y: win.hasFullscreen
                            ? (win.floatY + win.floatPad)
-                           : (win.curProtrusion - win.outerPadding - win.innerHeight)
+                           : win.topPadding
                         anchors.horizontalCenter: parent.horizontalCenter
                         implicitWidth: wsRow.implicitWidth + 8
                         height: win.innerHeight
                         radius: height / 2
                         color: root.m3surfaceContainer
-                        opacity: Math.min(1.0, win.posProgress * 1.4)
+                        opacity: win.hasFullscreen ? Math.min(1.0, win.posProgress * 1.4) : 1.0
 
                     Behavior on color {
                         ColorAnimation { duration: 250 }
