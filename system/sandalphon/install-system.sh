@@ -49,7 +49,9 @@ if id -u openlinkhub >/dev/null 2>&1 && [[ -d "$OLH_DST" ]]; then
 
     install -d -o openlinkhub -g openlinkhub -m 755 \
         "$OLH_DST/database/profiles" \
-        "$OLH_DST/database/temperatures"
+        "$OLH_DST/database/temperatures" \
+        "$OLH_DST/database/rgb" \
+        "$OLH_DST/database/lcd/images"
 
     for f in config.json dashboard.json display.json; do
         if [[ -f "$OLH_BACKUP/$f" ]]; then
@@ -57,14 +59,12 @@ if id -u openlinkhub >/dev/null 2>&1 && [[ -d "$OLH_DST" ]]; then
         fi
     done
 
-    for f in "$OLH_BACKUP"/database/profiles/*.json; do
-        [[ -f "$f" ]] || continue
-        install -o openlinkhub -g openlinkhub -m 644 "$f" "$OLH_DST/database/profiles/$(basename "$f")"
-    done
-
-    for f in "$OLH_BACKUP"/database/temperatures/*.json; do
-        [[ -f "$f" ]] || continue
-        install -o openlinkhub -g openlinkhub -m 644 "$f" "$OLH_DST/database/temperatures/$(basename "$f")"
+    for sub in profiles temperatures rgb lcd lcd/images; do
+        [[ -d "$OLH_BACKUP/database/$sub" ]] || continue
+        for f in "$OLH_BACKUP"/database/"$sub"/*; do
+            [[ -f "$f" ]] || continue
+            install -o openlinkhub -g openlinkhub -m 644 "$f" "$OLH_DST/database/$sub/$(basename "$f")"
+        done
     done
 
     systemctl enable --now openlinkhub.service

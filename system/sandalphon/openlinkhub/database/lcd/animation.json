@@ -1,0 +1,57 @@
+{
+    "id": 102,
+    "name": "Animation",
+    "background": "tohkawindowcropped",
+    "margin": 60,
+    "workers": 4,
+    "frameDelay": 0,
+    "separatorColor": {
+        "red": 102,
+        "green": 0,
+        "blue": 255,
+        "brightness": 0,
+        "position": 0,
+        "Hex": "#6600ff"
+    },
+    "sensors": {
+        "0": {
+            "name": "Sensor 1",
+            "sensor": 2,
+            "textColor": {
+                "red": 246,
+                "green": 219,
+                "blue": 172,
+                "brightness": 0,
+                "position": 0,
+                "Hex": "#f6dbac"
+            },
+            "enabled": true
+        },
+        "1": {
+            "name": "Sensor 2",
+            "sensor": 0,
+            "textColor": {
+                "red": 109,
+                "green": 35,
+                "blue": 169,
+                "brightness": 0,
+                "position": 0,
+                "Hex": "#6d23a9"
+            },
+            "enabled": true
+        },
+        "2": {
+            "name": "Sensor 3",
+            "sensor": 1,
+            "textColor": {
+                "red": 109,
+                "green": 35,
+                "blue": 169,
+                "brightness": 0,
+                "position": 0,
+                "Hex": "#6d23a9"
+            },
+            "enabled": true
+        }
+    }
+}
