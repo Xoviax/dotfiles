@@ -1146,22 +1146,83 @@ def open_ui() -> None:
     )
 
 
-def backfill_dates() -> int:
-    """Backfill Waywallen item.added_at, item.file_mtime_ns, and resource file mtime
-    from Steam Workshop appworkshop_431960.acf timeupdated so Waywallen's
-    'Last Modified' sort orders wallpapers chronologically instead of by bulk download order."""
-    acf = Path.home() / ".local/share/Steam/steamapps/workshop/appworkshop_431960.acf"
-    if not acf.is_file() or not DB_FILE.is_file():
-        log("Steam Workshop ACF or Waywallen DB not found; nothing to backfill.")
-        return 1
-    text = acf.read_text(encoding="utf-8", errors="ignore")
-    m_block = re.search(r'"WorkshopItemsInstalled"\s*\{(.*?)\n\t\}', text, re.S)
+def _load_steam_subscription_times() -> dict[str, int]:
+    """Read exact per-user Steam Workshop subscription timestamps (`time_subscribed`)
+    from ~/.local/share/Steam/userdata/*/ugc/431960_subscriptions.vdf, falling back
+    to appworkshop_431960.acf `timeupdated` only for items missing from the VDF."""
     times_sec: dict[str, int] = {}
-    if m_block:
-        for wid, body in re.findall(r'"(\d+)"\s*\{([^}]*)\}', m_block.group(1)):
-            mt = re.search(r'"timeupdated"\s+"(\d+)"', body)
-            if mt and int(mt.group(1)) > 0:
-                times_sec[wid] = int(mt.group(1))
+
+    # 1. Exact personal subscription timestamps from Steam userdata VDF
+    userdata_root = Path.home() / ".local/share/Steam/userdata"
+    if userdata_root.is_dir():
+        for vdf in sorted(userdata_root.glob("*/ugc/431960_subscriptions.vdf")):
+            try:
+                text = vdf.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for wid, ts_str in re.findall(
+                r'"publishedfileid"\s+"(\d+)"\s+"time_subscribed"\s+"(\d+)"',
+                text,
+            ):
+                ts = int(ts_str)
+                if ts > 0 and ts > times_sec.get(wid, 0):
+                    times_sec[wid] = ts
+
+    # 2. Fallback to appworkshop_431960.acf timeupdated only if absent from subscriptions VDF
+    acf = Path.home() / ".local/share/Steam/steamapps/workshop/appworkshop_431960.acf"
+    if acf.is_file():
+        try:
+            text = acf.read_text(encoding="utf-8", errors="ignore")
+            m_block = re.search(r'"WorkshopItemsInstalled"\s*\{(.*?)\n\t\}', text, re.S)
+            if m_block:
+                for wid, body in re.findall(r'"(\d+)"\s*\{([^}]*)\}', m_block.group(1)):
+                    if wid in times_sec:
+                        continue
+                    mt = re.search(r'"timeupdated"\s+"(\d+)"', body)
+                    if mt and int(mt.group(1)) > 0:
+                        times_sec[wid] = int(mt.group(1))
+        except OSError:
+            pass
+
+    return times_sec
+
+
+def _set_item_mtime(p: Path, ts: int) -> None:
+    targets: list[Path] = []
+    if p.exists():
+        targets.append(p)
+        if p.is_file():
+            targets.append(p.parent)
+            pj = p.parent / "project.json"
+            if pj.exists():
+                targets.append(pj)
+        elif p.is_dir():
+            pj = p / "project.json"
+            if pj.exists():
+                targets.append(pj)
+    for t in targets:
+        try:
+            os.utime(t, (ts, ts))
+        except OSError:
+            pass
+
+
+def backfill_dates() -> int:
+    """Backfill Waywallen item.added_at, item.file_mtime_ns, and on-disk mtimes
+    from Steam's real `time_subscribed` (431960_subscriptions.vdf) and push built-in
+    stock defaultprojects to a fixed older baseline so Waywallen's 'Last modified'
+    sort matches Wallpaper Engine's exact Subscription Date order."""
+    if not DB_FILE.is_file():
+        log("Waywallen DB not found; nothing to backfill.")
+        return 1
+    times_sec = _load_steam_subscription_times()
+    if not times_sec:
+        log("No Steam Workshop subscription timestamps found; nothing to backfill.")
+        return 1
+
+    # Stock Wallpaper Engine built-in presets sit below user subscriptions (2016-01-01)
+    STOCK_BASELINE_TS = 1451606400
+
     conn = sqlite3.connect(DB_FILE, timeout=5.0)
     cur = conn.cursor()
     rows = cur.execute(
@@ -1169,31 +1230,43 @@ def backfill_dates() -> int:
         SELECT i.id, i.external_id, i.path, l.path
         FROM item i
         LEFT JOIN library l ON i.library_id = l.id
-        WHERE i.external_id IS NOT NULL AND i.external_id != ''
         """
     ).fetchall()
-    updated = 0
+    updated_workshop = 0
+    updated_stock = 0
     for item_id, wid, rel_path, lib_path in rows:
-        ts = times_sec.get(str(wid))
-        if not ts:
-            continue
-        cur.execute(
-            "UPDATE item SET added_at = ?, file_mtime_ns = ? WHERE id = ?",
-            (ts * 1000, ts * 1_000_000_000, item_id),
-        )
-        updated += cur.rowcount
+        p = None
         if rel_path:
-            p = Path(rel_path)
-            if not p.is_absolute() and lib_path:
-                p = Path(lib_path) / p
-            if p.exists():
-                try:
-                    os.utime(p, (ts, ts))
-                except OSError:
-                    pass
+            cand = Path(rel_path)
+            if not cand.is_absolute() and lib_path:
+                cand = Path(lib_path) / cand
+            p = cand
+
+        if wid:
+            ts = times_sec.get(str(wid))
+            if not ts:
+                continue
+            cur.execute(
+                "UPDATE item SET added_at = ?, file_mtime_ns = ? WHERE id = ?",
+                (ts * 1000, ts * 1_000_000_000, item_id),
+            )
+            updated_workshop += cur.rowcount
+            if p is not None:
+                _set_item_mtime(p, ts)
+        elif rel_path and "defaultprojects/" in str(rel_path):
+            cur.execute(
+                "UPDATE item SET added_at = ?, file_mtime_ns = ? WHERE id = ?",
+                (STOCK_BASELINE_TS * 1000, STOCK_BASELINE_TS * 1_000_000_000, item_id),
+            )
+            updated_stock += cur.rowcount
+            if p is not None:
+                _set_item_mtime(p, STOCK_BASELINE_TS)
     conn.commit()
     conn.close()
-    log(f"Backfilled added_at + file_mtime_ns + file mtime for {updated} Workshop items.")
+    log(
+        f"Synced Steam subscription dates for {updated_workshop} Workshop items "
+        f"(and ordered {updated_stock} stock presets to baseline)."
+    )
     return 0
 
 
@@ -1216,21 +1289,41 @@ def watch() -> None:
         set_caelestia_background_enabled(False)
         sync_once(force=False, from_waywallen_event=False)
 
+    # Keep Steam Workshop subscription dates synced into Waywallen's Last modified order
+    try:
+        backfill_dates()
+    except Exception as exc:
+        log(f"Initial subscription date sync skipped: {exc}")
+
     libc = ctypes.CDLL("libc.so.6", use_errno=True)
     fd = libc.inotify_init1(IN_CLOEXEC)
     if fd < 0:
         raise OSError(ctypes.get_errno(), "inotify_init1 failed")
 
-    wd = libc.inotify_add_watch(
+    wd_config = libc.inotify_add_watch(
         fd,
         str(CONFIG_DIR).encode("utf-8"),
         IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE,
     )
-    if wd < 0:
+    if wd_config < 0:
         os.close(fd)
         raise OSError(ctypes.get_errno(), "inotify_add_watch failed")
 
-    log(f"Watching {CONFIG_DIR} via kernel inotify (mode={get_mode()})")
+    # Also watch Steam userdata/*/ugc so newly subscribed wallpapers auto-sync their dates
+    ugc_wds: set[int] = set()
+    userdata_root = Path.home() / ".local/share/Steam/userdata"
+    if userdata_root.is_dir():
+        for ugc_dir in userdata_root.glob("*/ugc"):
+            if ugc_dir.is_dir():
+                uwd = libc.inotify_add_watch(
+                    fd,
+                    str(ugc_dir).encode("utf-8"),
+                    IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE,
+                )
+                if uwd >= 0:
+                    ugc_wds.add(uwd)
+
+    log(f"Watching {CONFIG_DIR} (+ {len(ugc_wds)} Steam UGC dir(s)) via kernel inotify (mode={get_mode()})")
     header_size = struct.calcsize("iIII")
 
     try:
@@ -1239,22 +1332,32 @@ def watch() -> None:
             if not ready:
                 continue
 
-            triggered = False
+            triggered_config = False
+            triggered_subs = False
             buf = os.read(fd, 4096)
             offset = 0
             while offset + header_size <= len(buf):
-                _, _mask, _cookie, name_len = struct.unpack_from("iIII", buf, offset)
+                ev_wd, _mask, _cookie, name_len = struct.unpack_from("iIII", buf, offset)
                 offset += header_size
                 name = buf[offset : offset + name_len].rstrip(b"\x00").decode("utf-8", "ignore")
                 offset += name_len
-                if name == "config.toml":
-                    triggered = True
+                if ev_wd == wd_config and name == "config.toml":
+                    triggered_config = True
+                elif ev_wd in ugc_wds and name == "431960_subscriptions.vdf":
+                    triggered_subs = True
 
-            if triggered:
+            if triggered_config or triggered_subs:
                 time.sleep(0.35)
                 while select.select([fd], [], [], 0.05)[0]:
                     os.read(fd, 4096)
-                sync_once(force=False, from_waywallen_event=True)
+                if triggered_config:
+                    sync_once(force=False, from_waywallen_event=True)
+                if triggered_subs:
+                    time.sleep(2.0)
+                    try:
+                        backfill_dates()
+                    except Exception as exc:
+                        log(f"Subscription date sync error: {exc}")
     finally:
         os.close(fd)
 
