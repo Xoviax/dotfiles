@@ -59,17 +59,17 @@ Singleton {
             kind: "category",
             id: "install",
             title: "Install",
-            subtitle: "Install Arch, AUR, or Flatpak packages",
+            subtitle: "Install Arch, AUR, Flatpak, or Web Apps",
             icon: "download",
-            keywords: "install package paru pacman aur flatpak software"
+            keywords: "install package paru pacman aur flatpak webapp web app software"
         },
         {
             kind: "category",
             id: "remove",
             title: "Remove",
-            subtitle: "Uninstall Arch, AUR, or Flatpak packages",
+            subtitle: "Uninstall packages, Flatpaks, or Web Apps",
             icon: "delete_outline",
-            keywords: "remove uninstall delete package paru pacman flatpak"
+            keywords: "remove uninstall delete package paru pacman flatpak webapp web app"
         },
         {
             kind: "category",
@@ -404,6 +404,15 @@ Singleton {
             return [
                 {
                     kind: "action",
+                    id: "webapp-install",
+                    category: "Install",
+                    title: "Install Web App",
+                    subtitle: "Create a standalone web app with auto-icon & dashboardicons.com",
+                    icon: "web",
+                    keywords: "webapp web app pwa website shortcut dashboardicons browser"
+                },
+                {
+                    kind: "action",
                     id: "pkg-install",
                     category: "Install",
                     title: "Install Package (Arch / AUR)",
@@ -425,6 +434,15 @@ Singleton {
 
         if (catId === "remove") {
             return [
+                {
+                    kind: "action",
+                    id: "webapp-remove",
+                    category: "Remove",
+                    title: "Remove Web App",
+                    subtitle: "Manage and uninstall installed web apps",
+                    icon: "web_asset_off",
+                    keywords: "webapp web app pwa remove uninstall delete"
+                },
                 {
                     kind: "action",
                     id: "pkg-remove",
@@ -829,6 +847,16 @@ Singleton {
             break;
         case "dotfiles-shell":
             runTui("dotfiles-shell", screenState);
+            break;
+        case "webapp-install":
+            if (screenState)
+                screenState.launcher = false;
+            WebAppManager.open("install");
+            break;
+        case "webapp-remove":
+            if (screenState)
+                screenState.launcher = false;
+            WebAppManager.open("installed");
             break;
         case "pkg-install":
             runTui("install", screenState);

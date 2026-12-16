@@ -121,6 +121,22 @@ Scope {
     }
 
     IpcHandler {
+        function open(): void {
+            WebAppManager.open("install");
+        }
+
+        function installed(): void {
+            WebAppManager.open("installed");
+        }
+
+        function close(): void {
+            WebAppManager.close();
+        }
+
+        target: "webapp"
+    }
+
+    IpcHandler {
         function toggle(): void {
             if (!root.hasFullscreen)
                 CommandHub.toggleHub();

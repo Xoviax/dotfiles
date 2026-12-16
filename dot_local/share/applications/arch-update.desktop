@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Cachy-Update
+Comment=An interactive update notifier & applier for CachyOS
+Icon=cachy-update-blue
+Type=Application
+Terminal=false
+Exec=kitty --class caelestia-tui --title "Cachy-Update" -e arch-update
+Categories=Utility;
