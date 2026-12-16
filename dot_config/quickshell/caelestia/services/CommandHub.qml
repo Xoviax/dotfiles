@@ -19,6 +19,12 @@ Singleton {
     property var navStack: []
     property int stateTick: 0
     property bool pcRgbEnabled: false
+    property bool kbRgbConnected: false
+    property string kbRgbMode: "off"
+    property int kbRgbEffect: -1
+    property string kbRgbEffectName: ""
+    property int kbRgbBrightness: 255
+    property int kbRgbSpeed: 128
 
     readonly property string currentView: navStack.length > 0 ? navStack[navStack.length - 1] : "root"
     readonly property string homeDir: Quickshell.env("HOME")
@@ -117,6 +123,62 @@ Singleton {
         rgbToggleProc.running = true;
     }
 
+    function applyKbRgbJson(raw: string): var {
+        try {
+            const data = JSON.parse(raw);
+            root.kbRgbConnected = !!(data.connected && data.permission);
+            root.kbRgbMode = data.mode || "off";
+            root.kbRgbEffect = (typeof data.effect === "number") ? data.effect : -1;
+            root.kbRgbEffectName = data.effectName || "";
+            root.kbRgbBrightness = (typeof data.brightness === "number") ? data.brightness : 255;
+            root.kbRgbSpeed = (typeof data.speed === "number") ? data.speed : 128;
+            root.stateTick++;
+            return data;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function refreshKbRgbStatus(): void {
+        if (kbStatusProc.running)
+            return;
+        kbStatusProc.running = true;
+    }
+
+    property string pendingKbToastTitle: ""
+    property string pendingKbToastBody: ""
+
+    function runKbRgbAction(args: var, toastTitle: string, toastBody: string): void {
+        if (kbActionProc.running)
+            return;
+        pendingKbToastTitle = toastTitle || "";
+        pendingKbToastBody = toastBody || "";
+        kbActionProc.command = [`${root.scriptsDir}/gmmk-pro-rgb.py`].concat(args);
+        kbActionProc.running = true;
+    }
+
+    Process {
+        id: kbStatusProc
+        command: [`${root.scriptsDir}/gmmk-pro-rgb.py`, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: root.applyKbRgbJson(text)
+        }
+    }
+
+    Process {
+        id: kbActionProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const data = root.applyKbRgbJson(text);
+                if (data && root.pendingKbToastTitle) {
+                    Toaster.toast(root.pendingKbToastTitle, root.pendingKbToastBody, "keyboard");
+                }
+                root.pendingKbToastTitle = "";
+                root.pendingKbToastBody = "";
+            }
+        }
+    }
+
     Process {
         id: rgbStatusProc
         command: [`${root.scriptsDir}/openlinkhub-rgb.py`, "status"]
@@ -163,6 +225,7 @@ Singleton {
         stateTick++;
         Schemes.reload();
         refreshPcRgbStatus();
+        refreshKbRgbStatus();
         screenState.launcher = true;
     }
 
@@ -175,6 +238,7 @@ Singleton {
         stateTick++;
         Schemes.reload();
         refreshPcRgbStatus();
+        refreshKbRgbStatus();
         screenState.launcher = true;
     }
 
@@ -198,6 +262,10 @@ Singleton {
     }
 
     function categoryTitle(id: string): string {
+        if (id === "keyboard-rgb") return "Keyboard RGB";
+        if (id === "keyboard-rgb-effects") return "Keyboard Effects";
+        if (id === "keyboard-rgb-brightness") return "Keyboard Brightness";
+        if (id === "keyboard-rgb-speed") return "Keyboard Speed";
         const found = rootCategories.find(c => c.id === id);
         return found ? found.title : id;
     }
@@ -309,6 +377,24 @@ Singleton {
                     keywords: "rgb icue openlinkhub corsair fans aio ram lighting led sync"
                 });
             }
+            if (root.kbRgbConnected) {
+                const modeLabel = root.kbRgbMode === "living" ? "Living" : (root.kbRgbMode === "scheme" ? "Scheme" : "Manual");
+                const subParts = [modeLabel + (root.kbRgbMode === "off" ? "" : " Sync")];
+                if (root.kbRgbEffectName)
+                    subParts.push(root.kbRgbEffectName);
+                items.push({
+                    kind: "action",
+                    id: "open-keyboard-rgb",
+                    category: "Appearance",
+                    title: "Keyboard RGB (GMMK Pro)",
+                    subtitle: subParts.join("  •  "),
+                    icon: "keyboard",
+                    hasSubmenu: true,
+                    badge: modeLabel,
+                    badgeActive: root.kbRgbMode !== "off",
+                    keywords: "keyboard gmmk pro via qmk rgb backlight lighting effect hue saturation sync"
+                });
+            }
             if (isLaptopHost) {
                 items.push(
                     {
@@ -332,6 +418,187 @@ Singleton {
                 );
             }
             return items;
+        }
+
+        if (catId === "keyboard-rgb") {
+            const items = [
+                {
+                    kind: "action",
+                    id: "kb-mode-scheme",
+                    category: "Keyboard RGB",
+                    title: "Scheme Palette Sync",
+                    subtitle: "Sync Hue & Saturation to Caelestia's palette (keeps your QMK effect)",
+                    icon: "palette",
+                    checked: root.kbRgbMode === "scheme",
+                    keywords: "scheme palette hue saturation static sync keyboard"
+                }
+            ];
+            if (!isLaptopHost) {
+                items.push({
+                    kind: "action",
+                    id: "kb-mode-living",
+                    category: "Keyboard RGB",
+                    title: "Living PC RGB Sync",
+                    subtitle: "Glide smoothly with Caelestia's living PC RGB flow",
+                    icon: "flare",
+                    checked: root.kbRgbMode === "living",
+                    keywords: "living pc rgb openlinkhub flow wave animated sync keyboard"
+                });
+            }
+            items.push(
+                {
+                    kind: "action",
+                    id: "kb-mode-off",
+                    category: "Keyboard RGB",
+                    title: "Manual (Sync Off)",
+                    subtitle: "Pause automatic syncing and keep manual keyboard colors",
+                    icon: "do_not_disturb_on",
+                    checked: root.kbRgbMode === "off",
+                    keywords: "off manual stop disable sync keyboard"
+                },
+                {
+                    kind: "action",
+                    id: "open-keyboard-rgb-effects",
+                    category: "Keyboard RGB",
+                    title: "Lighting Effect",
+                    subtitle: root.kbRgbEffectName ? `Current: ${root.kbRgbEffectName}` : "Pick a built-in QMK RGB Matrix effect",
+                    icon: "auto_awesome",
+                    hasSubmenu: true,
+                    keywords: "effect animation solid breathing reactive splash cycle rainbow qmk"
+                },
+                {
+                    kind: "action",
+                    id: "open-keyboard-rgb-brightness",
+                    category: "Keyboard RGB",
+                    title: "Brightness",
+                    subtitle: `Current: ${Math.round(root.kbRgbBrightness * 100 / 255)}%`,
+                    icon: "brightness_6",
+                    hasSubmenu: true,
+                    keywords: "brightness dim level backlight keyboard"
+                },
+                {
+                    kind: "action",
+                    id: "open-keyboard-rgb-speed",
+                    category: "Keyboard RGB",
+                    title: "Effect Speed",
+                    subtitle: `Current: ${Math.round(root.kbRgbSpeed * 100 / 255)}%`,
+                    icon: "speed",
+                    hasSubmenu: true,
+                    keywords: "speed fast slow rate animation keyboard"
+                }
+            );
+            return items;
+        }
+
+        if (catId === "keyboard-rgb-effects") {
+            const effects = [
+                [1, "Solid Color", "Uniform static Caelestia accent color", "static solid color"],
+                [5, "Breathing", "Smooth pulsing brightness in Caelestia color", "breathing pulse fade"],
+                [43, "Solid Splash", "Caelestia-colored ripple outward on keypress", "solid splash ripple reactive"],
+                [44, "Solid Multisplash", "Multi-key Caelestia-colored ripples", "solid multisplash ripple reactive"],
+                [34, "Solid Reactive", "Pressed keys flash and fade smoothly", "reactive keypress solid"],
+                [35, "Solid Reactive Wide", "Wide soft glow around pressed keys", "reactive wide glow"],
+                [36, "Solid Reactive Multiwide", "Multi-key overlapping soft glow", "reactive multiwide"],
+                [39, "Solid Reactive Nexus", "Expanding diamond wave from keypress", "reactive nexus diamond"],
+                [40, "Solid Reactive Multinexus", "Multi-key expanding diamond waves", "reactive multinexus"],
+                [33, "Solid Reactive Simple", "Pressed keys light up in Caelestia color", "reactive simple"],
+                [37, "Solid Reactive Cross", "Crosshair light pulse on keypress", "reactive cross"],
+                [38, "Solid Reactive Multicross", "Multi-key crosshair pulses", "reactive multicross"],
+                [2, "Alphas Mods", "Distinct accent tint for alphas and modifiers", "alphas mods two tone"],
+                [3, "Gradient Up / Down", "Vertical gradient across key rows", "gradient vertical"],
+                [4, "Gradient Left / Right", "Horizontal gradient across key columns", "gradient horizontal"],
+                [7, "Band Val", "Sweeping brightness wave across the board", "band val brightness wave"],
+                [6, "Band Sat", "Sweeping saturation band across the board", "band sat saturation"],
+                [9, "Band Pinwheel Val", "Rotating brightness pinwheel", "band pinwheel"],
+                [11, "Band Spiral Val", "Spinning brightness spiral", "band spiral"],
+                [25, "Hue Breathing", "Gentle hue drift around Caelestia accent", "hue breathing"],
+                [26, "Hue Pendulum", "Swinging hue wave around Caelestia accent", "hue pendulum"],
+                [27, "Hue Wave", "Scrolling hue ripple around Caelestia accent", "hue wave"],
+                [31, "Typing Heatmap", "Keys glow warmer as you type faster", "typing heatmap"],
+                [32, "Digital Rain", "Matrix-style cascading digital rain", "digital rain matrix"],
+                [28, "Pixel Rain", "Falling pixel raindrops", "pixel rain"],
+                [29, "Pixel Flow", "Drifting pixel stream", "pixel flow"],
+                [30, "Pixel Fractal", "Symmetric generative pixel fractal", "pixel fractal"],
+                [41, "Splash", "Rainbow ripple outward on keypress", "splash rainbow"],
+                [42, "Multisplash", "Multi-key rainbow ripples", "multisplash rainbow"],
+                [12, "Cycle All", "Uniform full-spectrum color cycle", "cycle spectrum"],
+                [13, "Cycle Left / Right", "Horizontal scrolling spectrum wave", "cycle wave"],
+                [14, "Cycle Up / Down", "Vertical scrolling spectrum wave", "cycle vertical"],
+                [15, "Rainbow Moving Chevron", "Flowing chevron rainbow wave", "rainbow chevron"],
+                [19, "Cycle Spiral", "Spinning rainbow spiral", "cycle spiral"],
+                [23, "Raindrops", "Random pastel raindrops", "raindrops"],
+                [24, "Jellybean Raindrops", "Vibrant multicolored raindrops", "jellybean raindrops"],
+                [0, "All Off", "Turn off keyboard RGB backlight", "off dark none"]
+            ];
+            return effects.map(e => ({
+                kind: "action",
+                id: `kb-effect:${e[0]}`,
+                category: "Keyboard Effects",
+                title: e[1],
+                subtitle: e[2],
+                icon: e[0] === 0 ? "lightbulb_outline" : "auto_awesome",
+                checked: root.kbRgbEffect === e[0],
+                keywords: `${e[3]} effect ${e[0]}`
+            }));
+        }
+
+        if (catId === "keyboard-rgb-brightness") {
+            const levels = [
+                [255, "100% — Maximum"],
+                [191, "75% — High"],
+                [128, "50% — Medium"],
+                [64, "25% — Low"],
+                [26, "10% — Dim"],
+                [0, "0% — Off"]
+            ];
+            let closest = 255;
+            let bestDiff = 999;
+            for (const l of levels) {
+                const d = Math.abs(root.kbRgbBrightness - l[0]);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    closest = l[0];
+                }
+            }
+            return levels.map(l => ({
+                kind: "action",
+                id: `kb-brightness:${l[0]}`,
+                category: "Keyboard Brightness",
+                title: l[1],
+                subtitle: `Set GMMK Pro backlight brightness to ${Math.round(l[0] * 100 / 255)}%`,
+                icon: l[0] === 0 ? "brightness_low" : (l[0] >= 191 ? "brightness_high" : "brightness_medium"),
+                checked: closest === l[0],
+                keywords: `brightness ${l[1]}`
+            }));
+        }
+
+        if (catId === "keyboard-rgb-speed") {
+            const speeds = [
+                [255, "Very Fast (100%)"],
+                [191, "Fast (75%)"],
+                [128, "Medium (50%)"],
+                [64, "Slow (25%)"],
+                [24, "Very Slow (10%)"]
+            ];
+            let closest = 128;
+            let bestDiff = 999;
+            for (const s of speeds) {
+                const d = Math.abs(root.kbRgbSpeed - s[0]);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    closest = s[0];
+                }
+            }
+            return speeds.map(s => ({
+                kind: "action",
+                id: `kb-speed:${s[0]}`,
+                category: "Keyboard Speed",
+                title: s[1],
+                subtitle: `Set QMK effect animation speed to ${Math.round(s[0] * 100 / 255)}%`,
+                icon: "speed",
+                checked: closest === s[0],
+                keywords: `speed ${s[1]}`
+            }));
         }
 
         if (catId === "capture") {
@@ -848,6 +1115,28 @@ Singleton {
         case "toggle-pc-rgb":
             togglePcRgb();
             break;
+        case "open-keyboard-rgb":
+            refreshKbRgbStatus();
+            pushView("keyboard-rgb", search);
+            break;
+        case "open-keyboard-rgb-effects":
+            pushView("keyboard-rgb-effects", search);
+            break;
+        case "open-keyboard-rgb-brightness":
+            pushView("keyboard-rgb-brightness", search);
+            break;
+        case "open-keyboard-rgb-speed":
+            pushView("keyboard-rgb-speed", search);
+            break;
+        case "kb-mode-scheme":
+            runKbRgbAction(["mode", "scheme"], "Keyboard RGB: Scheme Sync", "GMMK Pro now follows Caelestia's palette");
+            break;
+        case "kb-mode-living":
+            runKbRgbAction(["mode", "living"], "Keyboard RGB: Living Sync", "GMMK Pro now flows with Caelestia's living PC RGB");
+            break;
+        case "kb-mode-off":
+            runKbRgbAction(["mode", "off"], "Keyboard RGB: Manual", "Stopped automatic syncing for GMMK Pro");
+            break;
         case "toggle-opacity":
             if (screenState)
                 screenState.launcher = false;
@@ -1007,6 +1296,15 @@ Singleton {
                 screenState.launcher = false;
             if (!SessionManager.exec(Config.session.commands.shutdown))
                 Quickshell.execDetached(Config.session.commands.shutdown);
+            break;
+        default:
+            if (item.id && item.id.startsWith("kb-effect:")) {
+                runKbRgbAction(["effect", item.id.slice(10)], "", "");
+            } else if (item.id && item.id.startsWith("kb-brightness:")) {
+                runKbRgbAction(["brightness", item.id.slice(14)], "", "");
+            } else if (item.id && item.id.startsWith("kb-speed:")) {
+                runKbRgbAction(["speed", item.id.slice(9)], "", "");
+            }
             break;
         }
     }

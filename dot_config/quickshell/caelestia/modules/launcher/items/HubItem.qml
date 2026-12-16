@@ -85,6 +85,13 @@ Item {
             color: Colours.palette.m3primary
         }
 
+        MaterialIcon {
+            visible: !!(root.modelData?.checked)
+            text: "check"
+            color: Colours.palette.m3primary
+            fontStyle: Tokens.font.icon.medium
+        }
+
         StyledRect {
             visible: !!(root.modelData?.badge)
             radius: Tokens.rounding.full
