@@ -25,6 +25,12 @@ Singleton {
     property string kbRgbEffectName: ""
     property int kbRgbBrightness: 255
     property int kbRgbSpeed: 128
+    property var usageStats: ({})
+    property var usageSnapshot: ({})
+    property bool usageLoaded: false
+
+    readonly property var frecencyViews: ["appearance", "capture", "setup", "install", "remove", "update", "learn", "system"]
+    readonly property real frecencyHalfLifeSec: 14 * 86400
 
     readonly property string currentView: navStack.length > 0 ? navStack[navStack.length - 1] : "root"
     readonly property string homeDir: Quickshell.env("HOME")
@@ -109,6 +115,81 @@ Singleton {
     function resetNav(): void {
         if (navStack.length > 0)
             navStack = [];
+        refreshUsageSnapshot();
+    }
+
+    function frecencyScore(actionId: string, sourceMap: var, nowSec: real): real {
+        if (!actionId)
+            return 0;
+        const map = sourceMap || usageSnapshot;
+        const entry = map ? map[actionId] : null;
+        if (!entry || !entry.score)
+            return 0;
+        const t = nowSec > 0 ? nowSec : Math.floor(Date.now() / 1000);
+        const age = Math.max(0, t - (entry.last || 0));
+        return entry.score * Math.pow(0.5, age / frecencyHalfLifeSec);
+    }
+
+    function refreshUsageSnapshot(): void {
+        usageSnapshot = Object.assign({}, usageStats);
+    }
+
+    function recordUsage(actionId: string): void {
+        if (!actionId)
+            return;
+        if (actionId.startsWith("kb-rgb-") || actionId.startsWith("open-keyboard-rgb-effects"))
+            return;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const decayed = frecencyScore(actionId, usageStats, nowSec);
+        const next = Object.assign({}, usageStats);
+        next[actionId] = {
+            score: Math.round((decayed + 1.0) * 1000) / 1000,
+            last: nowSec
+        };
+        usageStats = next;
+        if (usageLoaded)
+            usageStorage.setText(JSON.stringify(next, null, 2) + "\n");
+    }
+
+    function sortByFrecency(list: var): var {
+        if (!list || list.length <= 1)
+            return list;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const tagged = list.map((item, idx) => ({
+            item: item,
+            idx: idx,
+            frec: frecencyScore(item.id, usageSnapshot, nowSec)
+        }));
+        tagged.sort((a, b) => {
+            const fa = a.frec >= 0.01 ? a.frec : 0;
+            const fb = b.frec >= 0.01 ? b.frec : 0;
+            if (Math.abs(fb - fa) > 0.0001)
+                return fb - fa;
+            return a.idx - b.idx;
+        });
+        return tagged.map(t => t.item);
+    }
+
+    FileView {
+        id: usageStorage
+
+        path: `${root.homeDir}/.local/state/caelestia/launcher-frecency.json`
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(text());
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    root.usageStats = parsed;
+                    root.usageSnapshot = Object.assign({}, parsed);
+                }
+            } catch (e) {}
+            root.usageLoaded = true;
+        }
+        onLoadFailed: err => {
+            if (err === FileViewError.FileNotFound) {
+                root.usageLoaded = true;
+                Qt.callLater(() => usageStorage.setText("{}\n"));
+            }
+        }
     }
 
     function refreshPcRgbStatus(): void {
@@ -306,6 +387,7 @@ Singleton {
         }
         hubMode = true;
         navStack = [];
+        refreshUsageSnapshot();
         stateTick++;
         Schemes.reload();
         refreshPcRgbStatus();
@@ -319,6 +401,7 @@ Singleton {
             return;
         hubMode = true;
         navStack = [];
+        refreshUsageSnapshot();
         stateTick++;
         Schemes.reload();
         refreshPcRgbStatus();
@@ -355,6 +438,7 @@ Singleton {
     }
 
     function pushView(viewId: string, search: var): void {
+        refreshUsageSnapshot();
         const next = navStack.slice();
         next.push(viewId);
         navStack = next;
@@ -369,6 +453,7 @@ Singleton {
             return;
         }
         if (navStack.length > 0) {
+            refreshUsageSnapshot();
             navStack = navStack.slice(0, navStack.length - 1);
             if (search)
                 search.text = "";
@@ -1093,16 +1178,20 @@ Singleton {
     function queryHub(rawSearch: string): var {
         const q = (rawSearch || "").trim();
         const view = currentView;
+        const nowSec = Math.floor(Date.now() / 1000);
 
         if (view !== "root") {
             const base = actionsForCategory(view);
+            const useFrec = frecencyViews.includes(view);
             if (!q)
-                return base;
+                return useFrec ? sortByFrecency(base) : base;
             const filtered = [];
             for (const item of base) {
                 const sc = scoreText(q, item.title, `${item.subtitle || ""} ${item.keywords || ""}`);
-                if (sc > 0)
-                    filtered.push(Object.assign({}, item, { _score: sc }));
+                if (sc > 0) {
+                    const bonus = useFrec ? Math.min(45, Math.round(frecencyScore(item.id, usageSnapshot, nowSec) * 8)) : 0;
+                    filtered.push(Object.assign({}, item, { _score: sc + bonus }));
+                }
             }
             filtered.sort((a, b) => b._score - a._score);
             return filtered;
@@ -1115,8 +1204,10 @@ Singleton {
 
         for (const item of allFlatActions()) {
             const sc = scoreText(q, item.title, `${item.subtitle || ""} ${item.keywords || ""} ${item.category || ""}`);
-            if (sc > 0)
-                merged.push(Object.assign({}, item, { _score: sc + 15 }));
+            if (sc > 0) {
+                const bonus = Math.min(45, Math.round(frecencyScore(item.id, usageSnapshot, nowSec) * 8));
+                merged.push(Object.assign({}, item, { _score: sc + 15 + bonus }));
+            }
         }
 
         for (const cat of rootCategories) {
@@ -1165,6 +1256,8 @@ Singleton {
             Apps.launch(item.entry);
             return;
         }
+
+        recordUsage(item.id);
 
         const prefix = GlobalConfig.launcher.actionPrefix;
 
