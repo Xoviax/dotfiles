@@ -1,0 +1,34 @@
+[
+    {
+        "Index": 1,
+        "Name": "card1-DP-1",
+        "Width": 3840,
+        "Height": 1100,
+        "Left": false,
+        "Top": false
+    },
+    {
+        "Index": 2,
+        "Name": "card1-DP-2",
+        "Width": 1920,
+        "Height": 1080,
+        "Left": true,
+        "Top": false
+    },
+    {
+        "Index": 3,
+        "Name": "card1-DP-3",
+        "Width": 2560,
+        "Height": 1440,
+        "Left": true,
+        "Top": false
+    },
+    {
+        "Index": 4,
+        "Name": "card1-HDMI-A-1",
+        "Width": 1920,
+        "Height": 1080,
+        "Left": true,
+        "Top": false
+    }
+]

@@ -19,11 +19,13 @@
 
 | Component | Hyprland (Primary) | KDE Plasma (Backup) |
 | :--- | :--- | :--- |
-| **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with drag thresholds disabled | KDE Plasma 6 (Catppuccin Mocha) |
+| **Desktop Shell** | [Caelestia Shell](https://github.com/caelestia-dots/shell) (`caelestia-shell` + `quickshell-git`) with hover-reveal bar icons and an Omarchy-inspired **`Super + Space`** command hub (Apps, Appearance, Web App Installer/Editor, Install/Remove/Update TUIs, Trigger, System) | KDE Plasma 6 (Catppuccin Mocha) |
+| **Unified Living RGB** | Custom 30 FPS 2D spatially-mapped bioluminescent RGB engine syncing **9 Corsair QX fans, H150i LCD, 2 Vengeance DDR5 sticks** (via OpenLinkHub), **ASUS ROG STRIX Z790-A motherboard** (direct isolated `/dev/hidraw` `0b05:19af`, zero OpenRGB conflict), and **Glorious GMMK Pro rev1** (custom QMK + VIA + 98-LED Direct RGB `0xF0` firmware with inline brightness & speed sliders) to Caelestia's live Material 3 palette | OpenLinkHub / Hardware profiles |
+| **HYTE Y70 Touch UI** | Bespoke Samsung One UI touch display (`TouchDisplayWindow.qml` on `DP-1`): top-left swipe/drag Notifications shade, top-right swipe/drag Quick Toggles shade, bottom-middle swipe/drag Power Bar, 1-finger horizontal workspace swipe (`10 ↔ 11`), and focus-locked `tclock` + `weathr` + `btop` system monitor | — |
 | **Audio Switcher** | Built-in bar `AudioPopout` + custom `StatusIcons.qml` dynamic device glyphs (`earbuds`, `headphones`, `tv`, `speaker`, muted) via version-proof Quickshell overlay | Standard Plasma audio applet |
-| **Display Widget** | Native Material 3 bar `DisplayPopout.qml` + floating **Arrange** overlay (`DisplayArrange.qml` with drag-and-snap spatial canvas for 2–4+ screens, `Align row`, bezel-based orientation markers), multi-external laptop (`Extend / Mirror / Laptop / External`) & desktop (`Solo / Enable all / Mirror`) modes, smooth backlight + DDC/CI brightness, resolution/Hz, scale presets, **Smart Bar Fallback** (`BarWrapper.qml`), and automatic per-topology EDID memory & unplug safety daemon (`display-profiles.py`) *(gated by `enableDisplayWidget`)* | Standard Plasma display settings |
+| **Display Widget** | Native Material 3 bar `DisplayPopout.qml` + Caelestia Nexus Settings Display Page (`CustomDisplayPage.qml`) + floating **Arrange** overlay (`DisplayArrange.qml`), multi-external laptop & desktop modes, DDC/CI + backlight brightness, **Smart Bar Fallback** (`BarWrapper.qml`), and automatic per-topology EDID memory (`display-profiles.py`) *(gated by `enableDisplayWidget`)* | Standard Plasma display settings |
 | **Agent Widget** | Bespoke Material 3 **Antigravity / Gemini** bar icon (circular 5h quota ring) + hover popout (`AntigravityPopout.qml`: Gemini 5h/weekly bars & reset countdowns, compact Claude/GPT row, ★ Favourites, expandable Recent Chats, `New agy` / `Continue` launchers) | — |
-| **Workspace Notches** | Auto-hide Quickshell top-center workspace notch (`M3Shapes` + live app icons + hover/peek + Dynamic Island pill in fullscreen) on `DP-2`/`HDMI-A-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
+| **Workspace Notches** | Auto-hide Quickshell top-center workspace notch using native `Caelestia.Blobs` GPU SDF animation (1:1 with launcher/dashboard) on `DP-2`/`HDMI-A-1`/`DP-1` (`sandalphon`) and external displays only (`camael`) | Standard Plasma panels |
 | **Color Engine** | Dynamic Material 3 from active static or Waywallen live wallpaper (`caelestia-cli` + `waywallen-theme-sync.py`) | Static Catppuccin Mocha (isolated) |
 | **Live Wallpapers** | **Waywallen** + `open-wallpaper-engine` (interactive Steam Wallpaper Engine Scenes, Web, Video, 3D glTF on Hyprland `wlr-layer-shell` with Vulkan DMA-BUF, auto-pause on fullscreen/GameMode/lock/battery) integrated into Caelestia's wallpaper switcher via a live preview card (`Waywallen Live`) + dedicated **`Waywallen`** button *(gated by `enableWaywallen`)* | Standard Plasma wallpaper |
 | **LAN Clipboard Sync** | AES-256-GCM encrypted LAN clipboard daemon (`clipsync.py` + `wl-paste`/`wl-copy`) syncing **text & images/screenshots** between `sandalphon` ↔ `camael` with HMAC UDP auto-discovery and password-manager exclusion *(gated by `enableClipSync`)* | — |
@@ -74,7 +76,8 @@ chezmoi git pull && chezmoi apply ~/.config/swappy ~/.config/caelestia/scripts
 - **`DP-3`** — Samsung Odyssey G5 (`2560×1440 @ 165Hz`, Workspaces `1–5`) · Main display (Caelestia bar, lockscreen card, SDDM wallpaper & login card)
 - **`DP-2`** — LG 24GL600F (`1920×1080 @ 144Hz`, Workspaces `6–7`) · Auto-hide / Dynamic Island top-center workspace notch, Discord silent routing
 - **`HDMI-A-1`** — BenQ GW2470 (`1920×1080`, 90° portrait, Workspaces `8–9`) · Auto-hide / Dynamic Island top-center workspace notch
-- **`DP-1`** — HYTE Y70 Touch (`3840×1100 @ scale 2`, 270° portrait, Workspace `10`) · Automated 3-panel `tclock` + `weathr` + `btop` chassis monitor (`hyte_y70_display.sh`) with event-driven NVIDIA resume palette recovery (`kitty-wake-restore.sh`)
+- **`DP-1`** — HYTE Y70 Touch (`3840×1100 @ scale 2`, 270° portrait, Workspaces `10–11`) · Bespoke Samsung One UI touch shades (`TouchDisplayWindow.qml`) + automated focus-locked 3-panel `tclock` + `weathr` + `btop` chassis monitor (`hyte_y70_display.sh`) with NVIDIA resume palette recovery (`kitty-wake-restore.sh`)
+- **Unified Living RGB (`openlinkhub-rgb.py` + `gmmk-pro-rgb.py`)** — 30 FPS 2D living palette across 9 Corsair QX fans, H150i LCD, 2 Vengeance DDR5 sticks (OpenLinkHub OpenRGB server `127.0.0.1:6743`), ASUS ROG STRIX Z790-A motherboard (direct isolated `/dev/hidraw` `0b05:19af`), and Glorious GMMK Pro rev1 (custom QMK 0.35.1 + VIA + 98-LED Direct RGB `0xF0` firmware backed up in [`system/qmk/`](system/qmk/gmmk_pro_rev1_ansi_caelestia_via/))
 
 ### Laptop (`camael` — MSI GE75 Raider 9SE)
 - **`eDP-1`** — `1920×1080` primary display on Intel UHD 630 + NVIDIA RTX 2060 Mobile secondary (`AQ_DRM_DEVICES` resolved from stable PCI paths in `hypr-user.lua` & `uwsm/env-hyprland`); Caelestia bar renders on `eDP-1` only and falls back automatically onto external displays in External-only mode (`BarWrapper.qml`)
@@ -117,16 +120,22 @@ Press **`Super + K`** at any time to open the searchable, Caelestia-themed **int
 ## 🔄 Full Disaster-Recovery / Fresh Install Guide
 
 ### 1. Install Core Packages & Restore Personal Configs
+*(Set hostname to `sandalphon` on desktop or `camael` on laptop so Chezmoi auto-selects the right profile.)*
 ```bash
 sudo pacman -S --needed git chezmoi paru
 chezmoi init --apply https://github.com/Xoviax/dotfiles.git
 ```
-*(Optional: install recorded packages via `paru -S --needed - < ~/.local/share/chezmoi/packages.txt`.)*
+Install recorded packages (`openrgb` is intentionally excluded so it never conflicts with OpenLinkHub):
+```bash
+paru -S --needed - < ~/.local/share/chezmoi/packages.txt
+# Optional HYTE Y70 weather TUI (installs ~/.local/bin/weathr):
+paru -S --needed weathr-bin
+```
 
 ### 2. Install Caelestia Stack & Upstream Dotfiles
 Install the `-git` packages first so Hyprland 0.57 support is satisfied (if `paru` offers `cachyos/noctalia-qs`, choose **`n`** and build `aur/quickshell-git`):
 ```bash
-paru -S --needed quickshell-git caelestia-cli-git caelestia-shell-git
+paru -S --needed quickshell-git caelestia-cli caelestia-shell
 caelestia install --aur-helper paru --disable-components qt,gtk,btop,foot,thunar,firefox --enable-components uwsm
 ```
 Then enable dynamic wallpaper theming, Nautilus GTK4 + Papirus dynamic folder icons, and refresh the Quickshell overlay:
@@ -138,18 +147,19 @@ caelestia scheme set -n dynamic
 chezmoi apply
 ```
 
-### 3. Install Wayland Caelestia SDDM & System Units
-- **Desktop (`sandalphon` — Wayland SDDM + NVIDIA Early KMS + Caelestia overlay sync hook):**
+### 3. Install Wayland Caelestia SDDM, RGB Udev Rules & System Services
+- **Desktop (`sandalphon` — Wayland SDDM + NVIDIA Early KMS + pacman overlay hook + GMMK Pro & ASUS Aura udev rules + OpenLinkHub fan labels/curves/OpenRGB server config):**
   ```bash
-  sudo ~/.local/share/sddm-themes/caelestia-locklike/install-system.sh
-  sudo install -Dm644 ~/.local/share/chezmoi/system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook /etc/pacman.d/hooks/99-caelestia-sync-overlay.hook
+  sudo ~/.local/share/chezmoi/system/sandalphon/install-system.sh
   systemctl --user daemon-reload
   systemctl --user enable --now caelestia-sddm-sync.path
   ```
-- **Laptop (`camael` — Wayland SDDM + MSI RGB udev/hwdb/pacman hooks + NVIDIA S3 HDMI fix):**
+  *(Once logged into Hyprland, toggle **PC RGB Sync** and **Keyboard RGB → Living PC RGB Sync** on once in `Super + Space` → Appearance; your GMMK Pro's custom firmware persists on the keyboard's own flash.)*
+- **Laptop (`camael` — Wayland SDDM + MSI RGB & GMMK Pro udev/hwdb/pacman hooks + NVIDIA S3 HDMI fix):**
   ```bash
   sudo ~/.local/share/chezmoi/system/camael/install-sddm.sh
   sudo install -Dm644 ~/.local/share/chezmoi/system/shared/etc/pacman.d/hooks/99-caelestia-sync-overlay.hook /etc/pacman.d/hooks/99-caelestia-sync-overlay.hook
+  sudo install -Dm644 ~/.local/share/chezmoi/system/udev/50-gmmk-pro-via.rules /etc/udev/rules.d/50-gmmk-pro-via.rules
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/modprobe.d/nvidia-suspend.conf /etc/modprobe.d/nvidia-suspend.conf
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/rules.d/99-msi-rgb.rules /etc/udev/rules.d/99-msi-rgb.rules
   sudo install -Dm644 ~/.local/share/chezmoi/system/camael/etc/udev/hwdb.d/99-msi-steelseries.hwdb /etc/udev/hwdb.d/99-msi-steelseries.hwdb

@@ -5,6 +5,8 @@ alsa-plugins
 alsa-utils
 android-tools
 antigravity-ide
+arm-none-eabi-gcc
+arm-none-eabi-newlib
 awesome-terminal-fonts
 awww
 base
@@ -24,7 +26,6 @@ brave-bin
 btop
 btrfs-assistant
 btrfs-progs
-cachy-update
 cachyos-fish-config
 cachyos-gaming-applications
 cachyos-gaming-meta
@@ -44,8 +45,9 @@ cachyos-v3-mirrorlist
 cachyos-v4-mirrorlist
 cachyos-wallpapers
 cachyos-zsh-config
-caelestia-cli-git
-caelestia-shell-git
+cachy-update
+caelestia-cli
+caelestia-shell
 cantarell-fonts
 catppuccin-gtk-theme-mocha
 chezmoi
@@ -63,6 +65,7 @@ cursor-bin
 ddcutil
 deadlock-modmanager
 device-mapper
+dfu-util
 diffutils
 direnv
 discord
@@ -98,7 +101,7 @@ glances
 gnome-boxes
 gnome-keyring
 google-chrome
-gparted
+gridcraft
 grim
 gst-libav
 gst-plugin-pipewire
@@ -153,8 +156,8 @@ lsb-release
 lsscsi
 lvm2
 man-db
-man-pages
 mangohud
+man-pages
 mdadm
 meld
 mesa-utils
@@ -177,6 +180,8 @@ noto-fonts
 noto-fonts-cjk
 noto-fonts-emoji
 nss-mdns
+ntfs-3g
+ntfsprogs
 nvidia-settings
 nvidia-utils
 nwg-displays
@@ -184,7 +189,6 @@ nwg-look
 obsidian-bin
 opencl-nvidia
 openlinkhub
-openrgb
 openssh
 os-prober
 otf-font-awesome
@@ -193,7 +197,9 @@ pacman-contrib
 papirus-icon-theme
 paru
 pavucontrol
+pdfcraft
 perl
+photocraft
 piavpn-bin
 pipewire
 pipewire-alsa
@@ -215,6 +221,7 @@ prismlauncher
 proton-cachyos-native
 proton-cachyos-slr
 protonup-qt
+ps4-pkg-tools-git
 pv
 pwvucontrol
 python
@@ -222,6 +229,7 @@ python-defusedxml
 python-packaging
 qbittorrent
 qemu-base
+qmk
 qt6-wayland
 quickshell-git
 rebuild-detector
@@ -229,7 +237,6 @@ reflector
 ripgrep
 rofi
 rsync
-s-nail
 samba
 satty
 sddm
@@ -238,6 +245,7 @@ sg3_utils
 shelly
 slurp
 smartmontools
+s-nail
 snapper
 sof-firmware
 source2viewer-bin
@@ -272,15 +280,16 @@ vlc
 vlc-plugins-all
 vulkan-icd-loader
 waybar
-webapp-manager
+waywallen-bin
 wget
 which
 wiremix
 wireplumber
-wl-clip-persist
 wl-clipboard
+wl-clip-persist
 wlogout
 wofi
+wordcraft
 wpa_supplicant
 wsdd
 xdg-desktop-portal-gtk
@@ -288,6 +297,7 @@ xdg-desktop-portal-hyprland
 xdg-user-dirs
 xfsprogs
 xl2tpd
+xorg-xhost
 xorg-xwayland
 ydotool
 zoxide

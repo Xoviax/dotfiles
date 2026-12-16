@@ -1,0 +1,279 @@
+{
+    "Active": true,
+    "Path": "/var/lib/openlinkhub/database/profiles/i2c9.json",
+    "Product": "Memory",
+    "Serial": "i2c9",
+    "Brightness": 0,
+    "BrightnessSlider": 100,
+    "OriginalBrightness": 100,
+    "RGBProfiles": {
+        "1": "nebula",
+        "3": "nebula"
+    },
+    "Labels": {
+        "1": "Set Label",
+        "3": "Set Label"
+    },
+    "MultiRGB": "nebula",
+    "RGBOverride": {
+        "1": {
+            "0": {
+                "Enabled": false,
+                "RGBStartColor": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 20,
+                    "Hex": "#00ffff"
+                },
+                "RGBEndColor": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 60,
+                    "Hex": "#00ffff"
+                },
+                "RGBMiddleColor": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 40,
+                    "Hex": "#00ffff"
+                },
+                "RgbModeSpeed": 3
+            }
+        },
+        "3": {
+            "0": {
+                "Enabled": false,
+                "RGBStartColor": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 20,
+                    "Hex": "#00ffff"
+                },
+                "RGBEndColor": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 60,
+                    "Hex": "#00ffff"
+                },
+                "RGBMiddleColor": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 40,
+                    "Hex": "#00ffff"
+                },
+                "RgbModeSpeed": 3
+            }
+        }
+    },
+    "RGBPerLed": {
+        "1": {
+            "0": {
+                "0": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "1": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "2": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "3": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "4": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "5": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "6": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "7": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "8": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "9": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                }
+            }
+        },
+        "3": {
+            "0": {
+                "0": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "1": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "2": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "3": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "4": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "5": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "6": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "7": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "8": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                },
+                "9": {
+                    "red": 0,
+                    "green": 255,
+                    "blue": 255,
+                    "brightness": 1,
+                    "position": 0,
+                    "temperature": 0,
+                    "Hex": ""
+                }
+            }
+        }
+    },
+    "OpenRGBIntegration": false,
+    "RGBCluster": false,
+    "RgbOff": false
+}
