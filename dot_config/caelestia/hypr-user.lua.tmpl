@@ -171,10 +171,13 @@ hl.window_rule({
 ----  HYTE Y70 ---
 ------------------
 hl.window_rule({
-    name      = "hyte-y70-sysmon",
-    match     = { class = "^(sysmon-tclock|sysmon-weather|sysmon-btop)$" },
-    workspace = "10 silent",
-    float     = false,
+    name             = "hyte-y70-sysmon",
+    match            = { class = "^(sysmon-tclock|sysmon-weather|sysmon-btop)$" },
+    workspace        = "10 silent",
+    float            = false,
+    no_focus         = true,
+    no_initial_focus = true,
+    no_follow_mouse  = true,
 })
 {{- end }}
 
