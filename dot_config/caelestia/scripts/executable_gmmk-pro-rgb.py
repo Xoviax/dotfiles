@@ -479,17 +479,20 @@ class LivingWisp:
 
     def step(self, dt: float, now: float, others: list[LivingWisp]) -> None:
         if now >= self.next_nudge:
-            self.turn_rate = random.uniform(-1.45, 1.45)
-            self.speed = self.base_speed * random.uniform(0.75, 1.38)
-            self.next_nudge = now + random.uniform(0.9, 2.4)
+            # Allow rich 360-degree turns (vertical, diagonal, horizontal loops)
+            self.turn_rate = random.uniform(-2.3, 2.3)
+            self.speed = self.base_speed * random.uniform(0.75, 1.45)
+            self.next_nudge = now + random.uniform(0.65, 1.9)
 
-        self.angle += self.turn_rate * dt + 0.35 * math.sin(now * 0.7 + self.phase) * dt
+        self.angle += self.turn_rate * dt + 0.55 * math.sin(now * 0.85 + self.phase) * dt
 
+        # Soft edge steering near the full 0..1 perimeter so wisps travel all the way
+        # from F-row to Spacebar and left sideglow to right sideglow, then curve back.
         cx, cy = 0.50, 0.50
-        if self.x < 0.08 or self.x > 0.92 or self.y < 0.08 or self.y > 0.92:
+        if self.x < 0.04 or self.x > 0.96 or self.y < 0.04 or self.y > 0.96:
             target = math.atan2(cy - self.y, cx - self.x)
             diff = (target - self.angle + math.pi) % math.tau - math.pi
-            self.angle += diff * min(1.0, dt * 3.0)
+            self.angle += diff * min(1.0, dt * 3.6)
 
         for other in others:
             if other is self:
@@ -497,13 +500,14 @@ class LivingWisp:
             ox = self.x - other.x
             oy = self.y - other.y
             d2 = ox * ox + oy * oy
-            if 0.0001 < d2 < 0.07:
+            if 0.0001 < d2 < 0.08:
                 away = math.atan2(oy, ox)
                 diff = (away - self.angle + math.pi) % math.tau - math.pi
-                self.angle += diff * min(1.0, dt * 1.4)
+                self.angle += diff * min(1.0, dt * 1.6)
 
-        self.x = max(0.02, min(0.98, self.x + math.cos(self.angle) * self.speed * dt))
-        self.y = max(0.02, min(0.98, self.y + math.sin(self.angle) * self.speed * dt))
+        # Equal perceptual velocity in X and Y across the wide 6-row keyboard
+        self.x = max(0.0, min(1.0, self.x + math.cos(self.angle) * self.speed * dt))
+        self.y = max(0.0, min(1.0, self.y + math.sin(self.angle) * self.speed * 1.35 * dt))
 
         self.trail.insert(0, (self.x, self.y))
         if len(self.trail) > 12:
@@ -661,9 +665,10 @@ def run_daemon() -> int:
     applied_scheme_to_dev = False
 
     wisps = [
-        LivingWisp(0.22, 0.30, 0.3,  base_speed=0.28, radius=0.21, intensity=1.00),
-        LivingWisp(0.78, 0.65, 2.5,  base_speed=0.24, radius=0.19, intensity=0.90),
-        LivingWisp(0.45, 0.80, -1.2, base_speed=0.21, radius=0.17, intensity=0.80),
+        LivingWisp(0.18, 0.15, 0.95,  base_speed=0.29, radius=0.14, intensity=1.00),
+        LivingWisp(0.82, 0.85, -2.15, base_speed=0.26, radius=0.13, intensity=0.92),
+        LivingWisp(0.50, 0.10, 1.55,  base_speed=0.23, radius=0.12, intensity=0.84),
+        LivingWisp(0.30, 0.90, -0.75, base_speed=0.21, radius=0.11, intensity=0.78),
     ]
     last_frame = time.monotonic()
 
@@ -780,10 +785,11 @@ def run_daemon() -> int:
                 coords = LED_COORDS_98[: (direct_led_count or 98)]
                 frame_rgb: list[tuple[int, int, int]] = []
                 for x, y in coords:
-                    w1 = 0.5 + 0.5 * math.sin(x * 3.1 + y * 2.2 + now * 0.42)
-                    w2 = 0.5 + 0.5 * math.sin(x * -2.4 + y * 3.4 - now * 0.31 + 1.3)
-                    dist_center = math.hypot(x - 0.50, (y - 0.50) * 0.6)
-                    w3 = 0.5 + 0.5 * math.sin(dist_center * 5.2 - now * 0.65)
+                    # Multi-directional organic background waves (horizontal, vertical & diagonal)
+                    w1 = 0.5 + 0.5 * math.sin(x * 3.4 + y * 4.2 + now * 0.45)
+                    w2 = 0.5 + 0.5 * math.sin(x * -2.8 + y * 4.8 - now * 0.36 + 1.3)
+                    dist_center = math.hypot(x - 0.50, y - 0.50)
+                    w3 = 0.5 + 0.5 * math.sin(dist_center * 5.8 - now * 0.68)
 
                     bg_mix_1 = lerp_rgb(deep, pri, 0.25 + 0.75 * w1)
                     bg_mix_2 = lerp_rgb(sec, ter, w2)
@@ -792,13 +798,15 @@ def run_daemon() -> int:
                     bg_g = bg[1] * breath
                     bg_b = bg[2] * breath
 
+                    # Tight localized 2D glowing orbs so vertical, diagonal, and horizontal
+                    # paths are distinctly visible across all 6 key rows + side diffuser bars!
                     glow = 0.0
                     for sx, sy, inv_r2, inten in wisp_samples:
                         dx = x - sx
-                        dy = (y - sy) * 0.62
+                        dy = (y - sy) * 0.95
                         d2 = dx * dx + dy * dy
-                        if d2 < 0.22:
-                            g = inten * math.exp(-d2 * inv_r2 * 2.6)
+                        if d2 < 0.14:
+                            g = inten * math.exp(-d2 * inv_r2 * 2.8)
                             if g > glow:
                                 glow = g
                             else:
