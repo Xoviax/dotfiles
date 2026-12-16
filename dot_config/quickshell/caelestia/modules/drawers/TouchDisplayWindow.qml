@@ -19,7 +19,6 @@ import qs.components.controls
 import qs.services
 import qs.modules.nexus
 import qs.modules.sidebar as Sidebar
-import qs.modules.utilities as Utilities
 import qs.modules.utilities.cards as UtilitiesCards
 
 Scope {
@@ -52,7 +51,7 @@ Scope {
         readonly property HyprlandMonitor monitor: Hypr.monitorFor(screen)
         readonly property bool hasFullscreen: Hypr.hasFullscreenWindow(monitor)
 
-        // Active fullscreen shade: "", "notifications", "toggles", or "power"
+        // Active shade: "", "notifications", "toggles", or "power"
         property string activePanel: ""
         property string draggingPanel: ""
         property real dragProgress: 0
@@ -89,6 +88,8 @@ Scope {
         onActivePanelChanged: {
             if (screenState)
                 screenState.sidebar = (activePanel === "notifications");
+            if (activePanel === "notifications")
+                Notifs.list.forEach(n => n.popup = false);
             if (activePanel === "toggles")
                 CommandHub.refreshPcRgbStatus();
         }
@@ -159,6 +160,20 @@ Scope {
             }
         }
 
+        // Open Nexus Settings cleanly on the main Samsung Odyssey G5 monitor (DP-3)
+        function openSettingsOnMain(): void {
+            closePanels();
+            Hypr.dispatch('hl.dsp.focus({ monitor = "DP-3" })');
+            openSettingsTimer.restart();
+        }
+
+        Timer {
+            id: openSettingsTimer
+            interval: 50
+            repeat: false
+            onTriggered: WindowFactory.create()
+        }
+
         function closePanels(): void {
             isDragging = false;
             draggingPanel = "";
@@ -193,7 +208,7 @@ Scope {
         name: "touch-display"
         WlrLayershell.exclusionMode: ExclusionMode.Ignore
         // Sit on Top when idle (so mini-workspaces notch peeks cleanly on Overlay),
-        // elevate to Overlay when any shade is visible so it covers 100% of DP-1.
+        // elevate to Overlay while any shade is open/dragging so it sits cleanly above the notch.
         WlrLayershell.layer: (anyPanelVisible || isDragging) ? WlrLayer.Overlay : WlrLayer.Top
         WlrLayershell.keyboardFocus: activePanel !== "" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
@@ -217,20 +232,17 @@ Scope {
 
         Region {
             id: edgeRegions
-            // Top swipe strip (Notifications top-left / Quick Toggles top-right)
             x: 0
             y: 0
             width: root.width
             height: 96
 
-            // Bottom swipe strip (Power menu bottom-middle)
             Region {
                 x: 0
                 y: Math.max(0, root.height - 96)
                 width: root.width
                 height: 96
             }
-            // Left & right edge strips for workspace swipes
             Region {
                 x: 0
                 y: 96
@@ -245,10 +257,10 @@ Scope {
             }
         }
 
-        // Standard Caelestia 10px rounded frame around DP-1 when idle
+        // Standard Caelestia 10px rounded frame around DP-1
         Item {
             anchors.fill: parent
-            opacity: root.surfaceColour.a * (1 - Math.min(1, root.maxProgress * 1.4))
+            opacity: root.surfaceColour.a
             visible: opacity > 0.01
             layer.enabled: true
             layer.effect: MultiEffect {
@@ -275,20 +287,34 @@ Scope {
             }
         }
 
-        // Dimmed backdrop behind sliding shades
+        // Dimmed backdrop behind sliding shades (Android / Samsung One UI style)
+        // Tapping or dragging/swiping in this outside area closes the active panel!
         StyledRect {
+            id: scrim
             anchors.fill: parent
             color: Colours.palette.m3scrim
-            opacity: root.maxProgress * 0.55
+            opacity: root.maxProgress * 0.58
             visible: opacity > 0.005
+
+            CloseTouchArea {
+                anchors.fill: parent
+                enabled: root.activePanel !== ""
+                panelName: root.activePanel
+                panelTravel: root.activePanel === "notifications"
+                    ? notifShade.height
+                    : (root.activePanel === "toggles" ? togglesShade.height : Math.max(240, powerBar.height * 1.4))
+                closeOnUp: root.activePanel === "notifications" || root.activePanel === "toggles" || root.activePanel === "power"
+                closeOnDown: root.activePanel === "power"
+                closeOnTap: true
+            }
         }
 
         // =====================================================================
         // IDLE TOUCH GESTURE SENSOR (active when no shade is open)
-        // - Top-left swipe down    -> Notifications (slides down from top)
-        // - Top-right swipe down   -> Quick Toggles (slides down from top)
-        // - Bottom-middle swipe up -> Power Menu (slides up from bottom)
-        // - Left / Right swipe     -> Switch DP-1 workspaces (10 <-> 11)
+        // - Top-left swipe/drag down    -> Notifications (slides down from top)
+        // - Top-right swipe/drag down   -> Quick Toggles (slides down from top)
+        // - Bottom-middle swipe/drag up -> Power Bar (pops up from bottom)
+        // - Left / Right swipe          -> Switch DP-1 workspaces (10 <-> 11)
         // =====================================================================
         MultiPointTouchArea {
             id: idleTouchArea
@@ -338,16 +364,14 @@ Scope {
                 const dx = p.x - startX;
                 const dy = p.y - startY;
 
-                if (mode === "" && Math.hypot(dx, dy) > 16) {
+                if (mode === "" && Math.hypot(dx, dy) > 14) {
                     if (Math.abs(dy) >= Math.abs(dx) * 1.1) {
-                        // Top-left / top-right pull-down zone
                         if (dy > 0 && startY <= 220) {
                             mode = "open_top";
                             root.draggingPanel = (startX < root.width * 0.5) ? "notifications" : "toggles";
                             root.dragProgress = 0;
                             root.isDragging = true;
                         } else if (dy < 0 && startY >= root.height - 240 && startX >= root.width * 0.12 && startX <= root.width * 0.88) {
-                            // Bottom-middle swipe-up zone -> Power buttons
                             mode = "open_bottom";
                             root.draggingPanel = "power";
                             root.dragProgress = 0;
@@ -361,9 +385,11 @@ Scope {
                 }
 
                 if (mode === "open_top") {
-                    root.dragProgress = Math.max(0, Math.min(1, dy / (root.height * 0.42)));
+                    const denom = Math.max(300, root.draggingPanel === "notifications" ? notifShade.height : togglesShade.height);
+                    root.dragProgress = Math.max(0, Math.min(1, dy / denom));
                 } else if (mode === "open_bottom") {
-                    root.dragProgress = Math.max(0, Math.min(1, -dy / (root.height * 0.35)));
+                    const denom = Math.max(180, powerBar.height);
+                    root.dragProgress = Math.max(0, Math.min(1, -dy / denom));
                 }
             }
 
@@ -381,16 +407,18 @@ Scope {
 
                     if (mode === "open_top") {
                         const target = root.draggingPanel;
+                        const prog = root.dragProgress;
                         root.isDragging = false;
                         root.draggingPanel = "";
-                        if (dy > 70 || velY > 0.35)
+                        if (prog > 0.22 || dy > 70 || velY > 0.35)
                             root.activePanel = target;
                         else
                             root.activePanel = "";
                     } else if (mode === "open_bottom") {
+                        const prog = root.dragProgress;
                         root.isDragging = false;
                         root.draggingPanel = "";
-                        if (-dy > 70 || velY < -0.35)
+                        if (prog > 0.28 || -dy > 55 || velY < -0.30)
                             root.activePanel = "power";
                         else
                             root.activePanel = "";
@@ -416,59 +444,140 @@ Scope {
             }
         }
 
-        // Reusable DragHandler for swipe-to-close (takes over cleanly from buttons on vertical drag,
-        // without interfering with taps or horizontal sliders!)
-        component CloseDragHandler: DragHandler {
-            id: closeDrag
+        // =====================================================================
+        // ROCK-SOLID MultiPointTouchArea CLOSE / DRAG CONTROLLER
+        // Uses root-level scene coordinates so moving the panel while dragging
+        // tracks your finger 1:1 with zero jitter or feedback loops!
+        // =====================================================================
+        component CloseTouchArea: MultiPointTouchArea {
+            id: closeArea
 
             required property string panelName
-            property bool allowSwipeUp: true
-            property bool allowSwipeDown: false
+            property real panelTravel: 700
+            property bool closeOnUp: true
+            property bool closeOnDown: false
+            property bool closeOnTap: false
 
-            target: null
-            xAxis.enabled: false
-            yAxis.enabled: true
-            dragThreshold: 18
-            grabPermissions: PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            mouseEnabled: true
+            minimumTouchPoints: 1
+            maximumTouchPoints: 1
 
+            property int activeId: -1
+            property real startSceneX: 0
+            property real startSceneY: 0
+            property real lastSceneY: 0
+            property double lastTime: 0
+            property real velY: 0
+            property bool moved: false
+            property bool dragging: false
             property int swipeDir: 0 // -1 = up, +1 = down
 
-            onActiveChanged: {
-                if (active) {
-                    const dy = translation.y;
-                    if (dy < 0 && closeDrag.allowSwipeUp) {
-                        swipeDir = -1;
-                        root.draggingPanel = closeDrag.panelName;
-                        root.dragProgress = 1.0;
-                        root.isDragging = true;
-                    } else if (dy > 0 && closeDrag.allowSwipeDown) {
-                        swipeDir = 1;
-                        root.draggingPanel = closeDrag.panelName;
-                        root.dragProgress = 1.0;
-                        root.isDragging = true;
-                    } else {
-                        swipeDir = 0;
+            function toScene(p): point {
+                return closeArea.mapToItem(root.contentItem, p.x, p.y);
+            }
+
+            onPressed: points => {
+                if (points.length === 0 || closeArea.panelName === "") return;
+                const p = points[0];
+                const sp = toScene(p);
+                activeId = p.pointId;
+                startSceneX = sp.x;
+                startSceneY = sp.y;
+                lastSceneY = sp.y;
+                lastTime = Date.now();
+                velY = 0;
+                moved = false;
+                dragging = false;
+                swipeDir = 0;
+            }
+
+            onUpdated: points => {
+                let p = null;
+                for (let i = 0; i < points.length; i++) {
+                    if (points[i].pointId === activeId) {
+                        p = points[i];
+                        break;
                     }
-                } else if (swipeDir !== 0) {
-                    const travel = swipeDir === -1 ? -translation.y : translation.y;
-                    const vel = swipeDir === -1 ? -centroid.velocity.y : centroid.velocity.y;
-                    root.isDragging = false;
-                    root.draggingPanel = "";
-                    if (travel > 60 || vel > 350)
-                        root.activePanel = "";
-                    swipeDir = 0;
+                }
+                if (!p) return;
+
+                const sp = toScene(p);
+                const now = Date.now();
+                const dt = Math.max(1, now - lastTime);
+                velY = (sp.y - lastSceneY) / dt; // px/ms
+                lastSceneY = sp.y;
+                lastTime = now;
+
+                const dx = sp.x - startSceneX;
+                const dy = sp.y - startSceneY;
+                if (Math.hypot(dx, dy) > 12)
+                    moved = true;
+
+                if (!dragging && Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx) * 0.9) {
+                    if (dy < 0 && closeArea.closeOnUp) {
+                        dragging = true;
+                        swipeDir = -1;
+                        root.draggingPanel = closeArea.panelName;
+                        root.dragProgress = 1.0;
+                        root.isDragging = true;
+                    } else if (dy > 0 && closeArea.closeOnDown) {
+                        dragging = true;
+                        swipeDir = 1;
+                        root.draggingPanel = closeArea.panelName;
+                        root.dragProgress = 1.0;
+                        root.isDragging = true;
+                    }
+                }
+
+                if (dragging) {
+                    const travel = swipeDir === -1 ? -dy : dy;
+                    const denom = Math.max(180, closeArea.panelTravel);
+                    root.dragProgress = Math.max(0, Math.min(1, 1.0 - travel / denom));
                 }
             }
 
-            onActiveTranslationChanged: {
-                if (active && swipeDir !== 0) {
-                    const travel = swipeDir === -1 ? -translation.y : translation.y;
-                    root.dragProgress = Math.max(0, Math.min(1, 1.0 - travel / (root.height * 0.35)));
+            onReleased: points => {
+                let p = null;
+                for (let i = 0; i < points.length; i++) {
+                    if (points[i].pointId === activeId) {
+                        p = points[i];
+                        break;
+                    }
                 }
+
+                if (dragging) {
+                    const sp = p ? toScene(p) : Qt.point(startSceneX, lastSceneY);
+                    const dy = sp.y - startSceneY;
+                    const travel = swipeDir === -1 ? -dy : dy;
+                    const fast = swipeDir === -1 ? (velY < -0.32) : (velY > 0.32);
+                    const prog = root.dragProgress;
+                    root.isDragging = false;
+                    root.draggingPanel = "";
+                    if (prog < 0.78 || travel > 65 || fast)
+                        root.activePanel = "";
+                } else if (!moved && closeArea.closeOnTap) {
+                    root.closePanels();
+                }
+
+                activeId = -1;
+                moved = false;
+                dragging = false;
+                swipeDir = 0;
+            }
+
+            onCanceled: {
+                if (dragging) {
+                    root.isDragging = false;
+                    root.draggingPanel = "";
+                }
+                activeId = -1;
+                moved = false;
+                dragging = false;
+                swipeDir = 0;
             }
         }
 
-        // Reusable Material 3 shade top header (Samsung/Android One UI style)
+        // Reusable Samsung / Android One UI top shade header
         component ShadeHeader: Item {
             id: header
 
@@ -477,14 +586,17 @@ Scope {
             required property string switchIcon
             required property string switchTarget
             required property string panelName
+            required property real panelTravel
 
             Layout.fillWidth: true
-            implicitHeight: 112
+            implicitHeight: 102
 
-            CloseDragHandler {
+            CloseTouchArea {
+                anchors.fill: parent
                 panelName: header.panelName
-                allowSwipeUp: true
-                allowSwipeDown: false
+                panelTravel: header.panelTravel
+                closeOnUp: true
+                closeOnDown: false
             }
 
             RowLayout {
@@ -492,7 +604,7 @@ Scope {
                 anchors.leftMargin: 24
                 anchors.rightMargin: 24
                 anchors.topMargin: 20
-                anchors.bottomMargin: 8
+                anchors.bottomMargin: 6
                 spacing: 12
 
                 ColumnLayout {
@@ -547,75 +659,104 @@ Scope {
             }
         }
 
-        // Reusable bottom swipe-up handle bar
-        component BottomHandle: Item {
+        // Reusable bottom drag handle pill attached to top shades
+        component ShadeDragHandle: Item {
             id: handleItem
 
             required property string panelName
-            property bool allowSwipeUp: true
-            property bool allowSwipeDown: false
-            property string hintText: "Swipe up to close"
+            required property real panelTravel
 
             Layout.fillWidth: true
-            implicitHeight: 88
+            implicitHeight: 56
 
-            CloseDragHandler {
+            CloseTouchArea {
+                anchors.fill: parent
                 panelName: handleItem.panelName
-                allowSwipeUp: handleItem.allowSwipeUp
-                allowSwipeDown: handleItem.allowSwipeDown
+                panelTravel: handleItem.panelTravel
+                closeOnUp: true
+                closeOnDown: false
             }
 
-            ColumnLayout {
+            StyledRect {
                 anchors.centerIn: parent
-                spacing: 8
-
-                StyledText {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: handleItem.hintText
-                    color: Qt.alpha(Colours.palette.m3onSurfaceVariant, 0.7)
-                    font: Tokens.font.label.small
-                }
-
-                StyledRect {
-                    Layout.alignment: Qt.AlignHCenter
-                    implicitWidth: 88
-                    implicitHeight: 5
-                    radius: Tokens.rounding.full
-                    color: Qt.alpha(Colours.palette.m3onSurfaceVariant, 0.5)
-                }
+                implicitWidth: 80
+                implicitHeight: 5
+                radius: Tokens.rounding.full
+                color: Qt.alpha(Colours.palette.m3onSurfaceVariant, 0.55)
             }
         }
 
         // =====================================================================
-        // PANEL 1: FULL-SCREEN NOTIFICATIONS SHADE (slides down from top-left)
+        // PANEL 1: NOTIFICATIONS SHADE (Samsung/Android style from top-left)
+        // - Does NOT force full screen; leaves dimmed swipe/tap-to-close zone below
+        // - Removes cut-off art illustration for a crisp Material 3 empty state
+        // - Supports live finger drag-up OR swipe-up OR tap outside to close
         // =====================================================================
         Item {
             id: notifShade
 
-            x: 0
-            y: -root.height * (1 - root.notifProgress)
-            width: root.width
-            height: root.height
-            visible: root.notifProgress > 0.005
-            opacity: Math.min(1, root.notifProgress * 1.5)
+            readonly property Sidebar.Props notifProps: Sidebar.Props {}
+            readonly property int notifCount: Notifs.list.reduce((acc, n) => n.closed ? acc : acc + 1, 0)
 
+            x: 0
+            width: root.width
+            height: Math.round(root.height * 0.68)
+            y: -height * (1 - root.notifProgress)
+            visible: root.notifProgress > 0.005
+
+            Timer {
+                id: clearNotifsTimer
+                repeat: true
+                triggeredOnStart: true
+                interval: Math.max(15, Math.min(80, 69.8 - 12.3 * Math.log(Math.max(1, Notifs.notClosed.length))))
+                onTriggered: {
+                    const first = Notifs.notClosed[0];
+                    if (!first) {
+                        stop();
+                        return;
+                    }
+                    const appName = first.appName;
+                    let cleared = 0;
+                    for (const n of Notifs.notClosed.filter(n => n.appName === appName)) {
+                        n.close();
+                        cleared++;
+                        if (cleared > 30) {
+                            interval = 5;
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Rounded top-anchored shade card (flat top fused to bezel, rounded bottom corners)
             StyledRect {
                 anchors.fill: parent
                 color: Colours.palette.m3surface
-            }
+                topLeftRadius: 0
+                topRightRadius: 0
+                bottomLeftRadius: 32
+                bottomRightRadius: 32
 
-            readonly property Sidebar.Props notifProps: Sidebar.Props {}
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    blurMax: 24
+                    shadowVerticalOffset: 8
+                    shadowColor: Qt.alpha(Colours.palette.m3shadow, 0.55)
+                }
+            }
 
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
 
                 ShadeHeader {
-                    title: "Notifications"
+                    title: notifShade.notifCount > 0 ? `${notifShade.notifCount} Notifications` : "Notifications"
                     switchLabel: "Toggles"
                     switchIcon: "tune"
                     switchTarget: "toggles"
                     panelName: "notifications"
+                    panelTravel: notifShade.height
                 }
 
                 Item {
@@ -628,48 +769,111 @@ Scope {
                         anchors.fill: parent
                         radius: Tokens.rounding.extraLarge
                         color: Colours.tPalette.m3surfaceContainerLow
+                        clip: true
 
-                        Loader {
-                            anchors.fill: parent
-                            active: notifShade.visible
+                        // Clean Material 3 empty state (no cut-off art!)
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: 16
+                            visible: notifShade.notifCount === 0
 
-                            sourceComponent: Sidebar.NotifDock {
-                                props: notifShade.notifProps
-                                screenState: root.screenState
+                            StyledRect {
+                                Layout.alignment: Qt.AlignHCenter
+                                implicitWidth: 84
+                                implicitHeight: 84
+                                radius: Tokens.rounding.full
+                                color: Colours.palette.m3surfaceContainerHigh
+
+                                MaterialIcon {
+                                    anchors.centerIn: parent
+                                    text: "notifications_none"
+                                    color: Colours.palette.m3primary
+                                    font: Tokens.font.icon.large
+                                }
+                            }
+
+                            StyledText {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: Tr.tr("All up to date!")
+                                color: Colours.palette.m3onSurface
+                                font: Tokens.font.headline.small
+                            }
+
+                            StyledText {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: "No new notifications"
+                                color: Colours.palette.m3onSurfaceVariant
+                                font: Tokens.font.body.medium
                             }
                         }
-                    }
 
-                    // When there are no notifications, allow swipe-up anywhere in the empty area too
-                    CloseDragHandler {
-                        enabled: Notifs.list.reduce((acc, n) => n.closed ? acc : acc + 1, 0) === 0
-                        panelName: "notifications"
-                        allowSwipeUp: true
-                        allowSwipeDown: false
+                        // Native Caelestia notifications list
+                        StyledFlickable {
+                            id: notifFlick
+
+                            anchors.fill: parent
+                            anchors.margins: Tokens.padding.medium
+                            visible: notifShade.notifCount > 0
+
+                            flickableDirection: Flickable.VerticalFlick
+                            contentWidth: width
+                            contentHeight: notifListLoader.item ? notifListLoader.item.implicitHeight : 0
+
+                            StyledScrollBar.vertical: StyledScrollBar {
+                                flickable: notifFlick
+                            }
+
+                            Loader {
+                                id: notifListLoader
+                                width: notifFlick.width
+                                active: notifShade.visible && notifShade.notifCount > 0
+
+                                sourceComponent: Sidebar.NotifDockList {
+                                    props: notifShade.notifProps
+                                    screenState: root.screenState
+                                    container: notifFlick
+                                }
+                            }
+                        }
+
+                        // Clear-all FAB when notifications are present
+                        IconButton {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: Tokens.padding.medium
+                            visible: notifShade.notifCount > 0
+                            icon: "clear_all"
+                            font: Tokens.font.icon.large
+                            onClicked: clearNotifsTimer.start()
+                        }
+
+                        // When empty, dragging/swiping up anywhere inside the card closes it smoothly!
+                        CloseTouchArea {
+                            anchors.fill: parent
+                            enabled: notifShade.notifCount === 0
+                            panelName: "notifications"
+                            panelTravel: notifShade.height
+                            closeOnUp: true
+                            closeOnDown: false
+                        }
                     }
                 }
 
-                BottomHandle {
+                ShadeDragHandle {
                     panelName: "notifications"
-                    allowSwipeUp: true
-                    allowSwipeDown: false
-                    hintText: "Swipe up to close"
+                    panelTravel: notifShade.height
                 }
             }
         }
 
         // =====================================================================
-        // PANEL 2: FULL-SCREEN QUICK TOGGLES SHADE (slides down from top-right)
+        // PANEL 2: QUICK TOGGLES SHADE (Samsung/Android style from top-right)
+        // - Sizes cleanly to its content, leaving dimmed drag/tap-to-close zone below
+        // - Supports live finger drag-up OR swipe-up OR tap outside to close
+        // - Settings opens on Samsung main monitor (DP-3) by default
         // =====================================================================
         Item {
             id: togglesShade
-
-            x: 0
-            y: -root.height * (1 - root.togglesProgress)
-            width: root.width
-            height: root.height
-            visible: root.togglesProgress > 0.005
-            opacity: Math.min(1, root.togglesProgress * 1.5)
 
             readonly property PersistentProperties recordProps: PersistentProperties {
                 property bool recordingListExpanded: false
@@ -678,16 +882,30 @@ Scope {
                 reloadableId: "touch-utilities"
             }
 
+            readonly property real maxH: Math.round(root.height * 0.78)
+            readonly property real naturalH: togglesHeader.implicitHeight + togglesContent.implicitHeight + togglesHandle.implicitHeight + 8
+
+            x: 0
+            width: root.width
+            height: Math.min(maxH, Math.max(460, naturalH))
+            y: -height * (1 - root.togglesProgress)
+            visible: root.togglesProgress > 0.005
+
             StyledRect {
                 anchors.fill: parent
                 color: Colours.palette.m3surface
-            }
+                topLeftRadius: 0
+                topRightRadius: 0
+                bottomLeftRadius: 32
+                bottomRightRadius: 32
 
-            // Swipe up anywhere on Quick Toggles (even over toggle tiles!) to close smoothly
-            CloseDragHandler {
-                panelName: "toggles"
-                allowSwipeUp: true
-                allowSwipeDown: false
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    blurMax: 24
+                    shadowVerticalOffset: 8
+                    shadowColor: Qt.alpha(Colours.palette.m3shadow, 0.55)
+                }
             }
 
             ColumnLayout {
@@ -695,14 +913,15 @@ Scope {
                 spacing: 0
 
                 ShadeHeader {
+                    id: togglesHeader
                     title: "Quick Toggles"
                     switchLabel: "Notifs"
                     switchIcon: "notifications"
                     switchTarget: "notifications"
                     panelName: "toggles"
+                    panelTravel: togglesShade.height
                 }
 
-                // Touch-friendly scrollable body covering the full screen
                 Flickable {
                     id: togglesFlick
 
@@ -720,9 +939,9 @@ Scope {
                         id: togglesContent
 
                         width: togglesFlick.width
-                        spacing: 16
+                        spacing: 14
 
-                        // 2-column Material 3 Quick Toggle tiles (generous touch targets)
+                        // 2-column Material 3 Quick Toggle tiles
                         GridLayout {
                             Layout.fillWidth: true
                             columns: 2
@@ -800,17 +1019,14 @@ Scope {
                                 label: "Settings"
                                 subtitle: "Caelestia Nexus"
                                 checked: false
-                                onClicked: {
-                                    root.closePanels();
-                                    WindowFactory.create();
-                                }
+                                onClicked: root.openSettingsOnMain()
                             }
                         }
 
                         // Touch-friendly Audio Volume card
                         StyledRect {
                             Layout.fillWidth: true
-                            implicitHeight: volCol.implicitHeight + 32
+                            implicitHeight: volCol.implicitHeight + 28
                             radius: Tokens.rounding.extraLarge
                             color: Colours.tPalette.m3surfaceContainer
 
@@ -818,16 +1034,16 @@ Scope {
                                 id: volCol
 
                                 anchors.fill: parent
-                                anchors.margins: 16
-                                spacing: 12
+                                anchors.margins: 14
+                                spacing: 10
 
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 12
 
                                     StyledRect {
-                                        implicitWidth: 48
-                                        implicitHeight: 48
+                                        implicitWidth: 44
+                                        implicitHeight: 44
                                         radius: Tokens.rounding.full
                                         color: Audio.muted ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3primaryContainer
 
@@ -902,173 +1118,123 @@ Scope {
                                 screenState: root.screenState
                             }
                         }
-
-                        // Breathing room below cards
-                        Item {
-                            Layout.fillWidth: true
-                            implicitHeight: Math.max(80, togglesFlick.height - 760)
-                        }
                     }
                 }
 
-                BottomHandle {
+                ShadeDragHandle {
+                    id: togglesHandle
                     panelName: "toggles"
-                    allowSwipeUp: true
-                    allowSwipeDown: false
-                    hintText: "Swipe up to close"
+                    panelTravel: togglesShade.height
                 }
             }
         }
 
         // =====================================================================
-        // PANEL 3: FULL-SCREEN POWER MENU (slides UP from bottom-middle)
-        // - Shutdown / Power Off removed (physical power button is below DP-1)
+        // PANEL 3: BOTTOM POWER BAR (pops up from bottom-middle, Caelestia bar style)
+        // - Shutdown / Power Off removed (physical button is directly below DP-1)
         // - Animated GIF removed
+        // - Drag down, swipe up/down outside, or tap outside to close
         // =====================================================================
         Item {
-            id: powerShade
+            id: powerBar
 
-            x: 0
-            y: root.height * (1 - root.powerProgress)
-            width: root.width
-            height: root.height
+            width: Math.min(root.width - 28, powerBarRow.implicitWidth + 40)
+            height: powerBarCol.implicitHeight + 28
+            x: (root.width - width) / 2
+            y: root.height - height * root.powerProgress
             visible: root.powerProgress > 0.005
-            opacity: Math.min(1, root.powerProgress * 1.5)
 
             StyledRect {
                 anchors.fill: parent
                 color: Colours.palette.m3surface
-            }
+                topLeftRadius: 32
+                topRightRadius: 32
+                bottomLeftRadius: 0
+                bottomRightRadius: 0
 
-            // Swipe UP or DOWN anywhere on the Power shade (even over buttons) to close it
-            CloseDragHandler {
-                panelName: "power"
-                allowSwipeUp: true
-                allowSwipeDown: true
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    blurMax: 24
+                    shadowVerticalOffset: -6
+                    shadowColor: Qt.alpha(Colours.palette.m3shadow, 0.55)
+                }
             }
 
             ColumnLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 28
-                anchors.rightMargin: 28
-                anchors.topMargin: 56
-                anchors.bottomMargin: 20
-                spacing: 0
+                id: powerBarCol
 
-                // Top header
-                ColumnLayout {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.topMargin: 10
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                spacing: 12
+
+                // Top drag handle bar (drag down to tuck bar back into bottom edge)
+                Item {
                     Layout.fillWidth: true
-                    spacing: 4
+                    implicitHeight: 24
 
-                    StyledText {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: "Session"
-                        color: Colours.palette.m3onSurface
-                        font: Tokens.font.headline.large
+                    CloseTouchArea {
+                        anchors.fill: parent
+                        panelName: "power"
+                        panelTravel: Math.max(180, powerBar.height)
+                        closeOnUp: false
+                        closeOnDown: true
                     }
 
-                    StyledText {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: Time.format(Units.twelveHourClock ? "h:mm A  •  ddd, MMM d" : "HH:mm  •  ddd, MMM d")
-                        color: Colours.palette.m3onSurfaceVariant
-                        font: Tokens.font.body.medium
+                    StyledRect {
+                        anchors.centerIn: parent
+                        implicitWidth: 64
+                        implicitHeight: 5
+                        radius: Tokens.rounding.full
+                        color: Qt.alpha(Colours.palette.m3onSurfaceVariant, 0.5)
                     }
                 }
 
-                Item { Layout.fillHeight: true }
+                // Compact Caelestia-style session button row (NO Shutdown, NO GIF)
+                RowLayout {
+                    id: powerBarRow
 
-                // Centered big touch-friendly session buttons (NO Shutdown, NO GIF)
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 18
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 14
 
-                    TouchPowerButton {
+                    PowerBarButton {
                         icon: "lock"
                         label: "Lock"
-                        subtitle: "Lock current session"
-                        accentContainer: Colours.palette.m3surfaceContainerHigh
-                        accentOnContainer: Colours.palette.m3onSurface
-                        iconBg: Colours.palette.m3primaryContainer
-                        iconFg: Colours.palette.m3onPrimaryContainer
+                        bgColour: Colours.tPalette.m3surfaceContainer
+                        fgColour: Colours.palette.m3onSurface
                         onClicked: {
                             root.closePanels();
                             SessionManager.lockRequested();
                         }
                     }
 
-                    TouchPowerButton {
+                    PowerBarButton {
                         icon: Config.session.icons.logout
-                        label: "Log Out"
-                        subtitle: "End Hyprland session"
-                        accentContainer: Colours.palette.m3surfaceContainerHigh
-                        accentOnContainer: Colours.palette.m3onSurface
-                        iconBg: Colours.palette.m3secondaryContainer
-                        iconFg: Colours.palette.m3onSecondaryContainer
+                        label: "Logout"
+                        bgColour: Colours.tPalette.m3surfaceContainer
+                        fgColour: Colours.palette.m3onSurface
                         onClicked: root.runSessionCommand(Config.session.commands.logout)
                     }
 
-                    TouchPowerButton {
+                    PowerBarButton {
                         icon: Config.session.icons.hibernate
                         label: "Hibernate"
-                        subtitle: "Save session to disk and power down"
-                        accentContainer: Colours.palette.m3surfaceContainerHigh
-                        accentOnContainer: Colours.palette.m3onSurface
-                        iconBg: Colours.palette.m3tertiaryContainer
-                        iconFg: Colours.palette.m3onTertiaryContainer
+                        bgColour: Colours.tPalette.m3surfaceContainer
+                        fgColour: Colours.palette.m3onSurface
                         onClicked: root.runSessionCommand(Config.session.commands.hibernate)
                     }
 
-                    TouchPowerButton {
+                    PowerBarButton {
                         icon: Config.session.icons.reboot
                         label: "Reboot"
-                        subtitle: "Restart computer"
-                        accentContainer: Colours.palette.m3errorContainer
-                        accentOnContainer: Colours.palette.m3onErrorContainer
-                        iconBg: Colours.palette.m3error
-                        iconFg: Colours.palette.m3onError
+                        bgColour: Colours.palette.m3errorContainer
+                        fgColour: Colours.palette.m3onErrorContainer
                         onClicked: root.runSessionCommand(Config.session.commands.reboot)
                     }
-                }
-
-                Item { Layout.fillHeight: true }
-
-                // Cancel pill button
-                StyledRect {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.bottomMargin: 12
-                    implicitWidth: 164
-                    implicitHeight: 54
-                    radius: Tokens.rounding.full
-                    color: Colours.palette.m3surfaceContainerHigh
-
-                    StateLayer {
-                        radius: parent.radius
-                        onClicked: root.closePanels()
-                    }
-
-                    RowLayout {
-                        anchors.centerIn: parent
-                        spacing: 8
-
-                        MaterialIcon {
-                            text: "close"
-                            color: Colours.palette.m3onSurface
-                            font: Tokens.font.icon.small
-                        }
-
-                        StyledText {
-                            text: "Cancel"
-                            color: Colours.palette.m3onSurface
-                            font: Tokens.font.label.large
-                        }
-                    }
-                }
-
-                BottomHandle {
-                    panelName: "power"
-                    allowSwipeUp: true
-                    allowSwipeDown: true
-                    hintText: "Swipe to close"
                 }
             }
         }
@@ -1102,7 +1268,7 @@ Scope {
             signal clicked
 
             Layout.fillWidth: true
-            implicitHeight: 92
+            implicitHeight: 84
             radius: checked ? Tokens.rounding.extraLarge : Tokens.rounding.large
             color: checked ? Colours.palette.m3primaryContainer : Colours.tPalette.m3surfaceContainer
 
@@ -1116,13 +1282,13 @@ Scope {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 14
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 12
 
                 StyledRect {
-                    implicitWidth: 46
-                    implicitHeight: 46
+                    implicitWidth: 44
+                    implicitHeight: 44
                     radius: Tokens.rounding.full
                     color: tile.checked ? Colours.palette.m3primary : Colours.palette.m3surfaceContainerHighest
 
@@ -1162,76 +1328,44 @@ Scope {
             }
         }
 
-        // Reusable Material 3 Power/Session card button
-        component TouchPowerButton: StyledRect {
+        // Reusable compact Caelestia-style bottom Power Bar button
+        component PowerBarButton: ColumnLayout {
             id: pbtn
 
             required property string icon
             required property string label
-            property string subtitle: ""
-            property color accentContainer: Colours.palette.m3surfaceContainerHigh
-            property color accentOnContainer: Colours.palette.m3onSurface
-            property color iconBg: Colours.palette.m3primaryContainer
-            property color iconFg: Colours.palette.m3onPrimaryContainer
+            property color bgColour: Colours.tPalette.m3surfaceContainer
+            property color fgColour: Colours.palette.m3onSurface
 
             signal clicked
 
-            Layout.fillWidth: true
-            implicitHeight: 108
-            radius: Tokens.rounding.extraLarge
-            color: accentContainer
+            spacing: 8
 
-            StateLayer {
-                radius: parent.radius
-                onClicked: pbtn.clicked()
-            }
+            StyledRect {
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: 88
+                implicitHeight: 88
+                radius: Tokens.rounding.extraLarge
+                color: pbtn.bgColour
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 24
-                anchors.rightMargin: 24
-                spacing: 20
-
-                StyledRect {
-                    implicitWidth: 64
-                    implicitHeight: 64
-                    radius: Tokens.rounding.full
-                    color: pbtn.iconBg
-
-                    MaterialIcon {
-                        anchors.centerIn: parent
-                        text: pbtn.icon
-                        color: pbtn.iconFg
-                        font: Tokens.font.icon.large
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 4
-
-                    StyledText {
-                        Layout.fillWidth: true
-                        text: pbtn.label
-                        color: pbtn.accentOnContainer
-                        font: Tokens.font.headline.small
-                    }
-
-                    StyledText {
-                        Layout.fillWidth: true
-                        visible: pbtn.subtitle !== ""
-                        text: pbtn.subtitle
-                        color: Qt.alpha(pbtn.accentOnContainer, 0.78)
-                        font: Tokens.font.body.medium
-                        elide: Text.ElideRight
-                    }
+                StateLayer {
+                    radius: parent.radius
+                    onClicked: pbtn.clicked()
                 }
 
                 MaterialIcon {
-                    text: "chevron_right"
-                    color: Qt.alpha(pbtn.accentOnContainer, 0.6)
-                    font: Tokens.font.icon.medium
+                    anchors.centerIn: parent
+                    text: pbtn.icon
+                    color: pbtn.fgColour
+                    font: Tokens.font.icon.builders.large.scale(1.25).build()
                 }
+            }
+
+            StyledText {
+                Layout.alignment: Qt.AlignHCenter
+                text: pbtn.label
+                color: Colours.palette.m3onSurfaceVariant
+                font: Tokens.font.label.medium
             }
         }
     }

@@ -198,6 +198,15 @@ hl.window_rule({
     match    = { tag = "sysmon_locked" },
     no_focus = true,
 })
+-- Always open Caelestia Nexus Settings cleanly centered on main Samsung Odyssey G5 (DP-3)
+-- (prevents floating window from straddling DP-3 / HDMI-A-1 when launched from DP-1 touch panel)
+hl.window_rule({
+    name    = "caelestia-nexus-main-monitor",
+    match   = { title = "^Nexus — " },
+    monitor = "DP-3",
+    float   = true,
+    center  = true,
+})
 {{- end }}
 
 -- Floating centered TUI windows (package install/remove/update & dotfiles shell)
