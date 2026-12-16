@@ -1,0 +1,4 @@
+# ASUS ROG STRIX Z790-A GAMING WIFI II AURA LED Controller (USB HID direct access)
+# Allows Caelestia's openlinkhub-rgb.py to drive onboard motherboard RGB directly
+# without running an OpenRGB daemon (preventing any conflict with OpenLinkHub).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="19af", TAG+="uaccess"

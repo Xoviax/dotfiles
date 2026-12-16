@@ -288,7 +288,7 @@ Singleton {
                     root.stateTick++;
                     Toaster.toast(
                         root.pcRgbEnabled ? "PC RGB Sync enabled" : "PC RGB Sync disabled",
-                        root.pcRgbEnabled ? "Fans, AIO & RAM now follow Caelestia's living palette" : "Restored your OpenLinkHub profiles",
+                        root.pcRgbEnabled ? "Fans, AIO, RAM & motherboard now follow Caelestia's living palette" : "Restored OpenLinkHub & motherboard lighting",
                         "flare"
                     );
                 } catch (e) {}
@@ -453,12 +453,12 @@ Singleton {
                     kind: "action",
                     id: "toggle-pc-rgb",
                     category: "Appearance",
-                    title: "PC RGB Sync (OpenLinkHub)",
-                    subtitle: _rgb ? "Disable living Caelestia RGB & restore OpenLinkHub profiles" : "Sync fans, AIO & RAM with Caelestia's living palette",
+                    title: "PC RGB Sync (OpenLinkHub + Aura)",
+                    subtitle: _rgb ? "Disable living Caelestia RGB & restore hardware profiles" : "Sync fans, AIO, RAM & motherboard with Caelestia's living palette",
                     icon: "flare",
                     badge: _rgb ? "On" : "Off",
                     badgeActive: _rgb,
-                    keywords: "rgb icue openlinkhub corsair fans aio ram lighting led sync"
+                    keywords: "rgb icue openlinkhub corsair fans aio ram motherboard mobo asus aura strix lighting led sync"
                 });
             }
             if (root.kbRgbConnected) {

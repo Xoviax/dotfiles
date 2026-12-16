@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Caelestia Living 2D RGB Engine for OpenLinkHub (Desktop / sandalphon).
+"""Caelestia Living 2D RGB Engine for OpenLinkHub + ASUS Aura (Desktop / sandalphon).
 
 Streams a custom 2D spatially-mapped organic RGB effect driven by Caelestia's live
-Material You color scheme (~/.local/state/caelestia/scheme.json) directly to
-OpenLinkHub's OpenRGB Target Server (127.0.0.1:6743).
+Material You color scheme (~/.local/state/caelestia/scheme.json) directly to:
+  1. OpenLinkHub's OpenRGB Target Server (127.0.0.1:6743) for Corsair iCUE LINK
+     fans, H150i LCD ring, and Vengeance DDR5 RAM.
+  2. The ASUS ROG STRIX motherboard's USB AURA LED Controller (0b05:19af) over raw
+     Linux /dev/hidraw — strictly isolated to that single USB PID so it NEVER
+     touches Corsair USB/SMBus devices or runs an OpenRGB daemon.
 
-- Maps every fan, the H150i LCD ring, and both Corsair Vengeance DDR5 RAM sticks
-  onto their exact 2D physical coordinates in the case.
+- Maps every fan, the motherboard I/O shroud, the H150i LCD ring, and both Corsair
+  Vengeance DDR5 RAM sticks onto their exact 2D physical coordinates in the case.
 - Background layer: all richer colors in the scheme gently breathing & drifting.
 - Active layer: wandering bioluminescent currents of the scheme's lightest color
   gliding organically across connected components with soft luminous trails.
-- Toggling off cleanly stops streaming and disables OpenRGB integration via
-  OpenLinkHub's REST API, restoring all untouched OpenLinkHub profiles immediately.
+- Toggling off cleanly stops streaming, disables OpenRGB integration via
+  OpenLinkHub's REST API, and restores the motherboard's onboard Aura effect.
 """
 
 from __future__ import annotations
@@ -68,6 +72,28 @@ RAM_COORDS: dict[str, tuple[float, float, float]] = {
     "dimm-1": (0.48, 0.33, 0.55),
     "dimm-3": (0.53, 0.33, 0.55),
 }
+
+# ASUS ROG STRIX Z790-A GAMING WIFI II onboard LEDs (VRM / I/O shroud between Back Fan 1 and CPU LCD)
+MOTHERBOARD_COORDS: list[tuple[float, float]] = [
+    (0.21, 0.34),
+    (0.21, 0.40),
+    (0.21, 0.47),
+    (0.21, 0.54),
+]
+
+# ASUS Aura USB Mainboard Controller constants (strictly isolated to 0b05:19af — never touches Corsair/SMBus)
+ASUS_AURA_VID = "00000B05"
+ASUS_AURA_PIDS = {"000019AF", "000018F3", "00001939", "00001A52"}
+AURA_REPORT_ID = 0xEC
+AURA_PACKET_SIZE = 65
+AURA_CMD_EFFECT = 0x35
+AURA_CMD_DIRECT = 0x40
+AURA_CMD_FIRMWARE = 0x82
+AURA_CMD_CONFIG = 0xB0
+AURA_DIRECT_APPLY = 0x80
+AURA_DIRECT_CH_MAINBOARD = 0x04
+AURA_MODE_RAINBOW = 0x05
+AURA_MODE_DIRECT = 0xFF
 
 # OpenRGB SDK Packet IDs
 PKT_REQUEST_CONTROLLER_COUNT = 0
@@ -383,6 +409,185 @@ class OpenRGBClient:
         self._send(dev_idx, PKT_UPDATE_LEDS, payload)
 
 
+class AsusAuraMainboardHid:
+    """Zero-dependency direct Linux /dev/hidraw driver for ASUS Aura USB mainboards.
+
+    Strictly opens ONLY hidraw nodes matching ASUS Aura mainboard VID/PID (0b05:19af),
+    never probing Corsair USB devices or SMBus/I2C controllers so OpenLinkHub is 100% untouched.
+    """
+
+    def __init__(self) -> None:
+        self.fd: int = -1
+        self.path: str | None = None
+        self.firmware: str = ""
+        self.num_leds: int = len(MOTHERBOARD_COORDS)
+        self.effect_channel: int = 3
+        self.direct_channel: int = AURA_DIRECT_CH_MAINBOARD
+        self.coords: list[tuple[float, float]] = list(MOTHERBOARD_COORDS)
+        self._last_retry: float = 0.0
+
+    @staticmethod
+    def find_hidraw_path() -> str | None:
+        base = Path("/sys/class/hidraw")
+        if not base.is_dir():
+            return None
+        for node in sorted(base.iterdir()):
+            uevent = node / "device" / "uevent"
+            try:
+                text = uevent.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                if line.startswith("HID_ID="):
+                    parts = line.split("=", 1)[1].strip().upper().split(":")
+                    if len(parts) == 3 and parts[1] == ASUS_AURA_VID and parts[2] in ASUS_AURA_PIDS:
+                        dev_path = f"/dev/{node.name}"
+                        if os.path.exists(dev_path):
+                            return dev_path
+        return None
+
+    def _write_pkt(self, payload: list[int] | bytes | bytearray) -> None:
+        if self.fd < 0:
+            raise OSError("ASUS Aura HID not open")
+        buf = bytearray(AURA_PACKET_SIZE)
+        n = min(len(payload), AURA_PACKET_SIZE)
+        buf[:n] = payload[:n]
+        os.write(self.fd, buf)
+
+    def _query(self, payload: list[int], timeout: float = 0.25) -> bytes | None:
+        # Drain any stale buffered input first
+        while True:
+            r, _, _ = select.select([self.fd], [], [], 0.0)
+            if not r:
+                break
+            try:
+                os.read(self.fd, 128)
+            except OSError:
+                break
+        self._write_pkt(payload)
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return None
+        try:
+            return os.read(self.fd, 128)
+        except OSError:
+            return None
+
+    def _set_gen1(self) -> None:
+        self._write_pkt([AURA_REPORT_ID, 0x52, 0x53, 0x00, 0x01])
+
+    def _send_effect(self, channel: int, mode: int, shutdown_effect: bool = False) -> None:
+        self._write_pkt([
+            AURA_REPORT_ID,
+            AURA_CMD_EFFECT,
+            channel & 0xFF,
+            0x00,
+            0x01 if shutdown_effect else 0x00,
+            mode & 0xFF,
+        ])
+
+    def connect(self, enter_direct: bool = True) -> bool:
+        self.close()
+        dev_path = self.find_hidraw_path()
+        if not dev_path:
+            return False
+        try:
+            self.fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
+            self.path = dev_path
+
+            # Query firmware version string (e.g. AULA3-AR32-0309)
+            fw_resp = self._query([AURA_REPORT_ID, AURA_CMD_FIRMWARE])
+            if fw_resp and len(fw_resp) >= 18:
+                self.firmware = fw_resp[2:18].split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+            else:
+                self.firmware = ""
+
+            # Query config table (starts at byte 4 of the 0xEC 0x30 response)
+            cfg_resp = self._query([AURA_REPORT_ID, AURA_CMD_CONFIG])
+            num_argb = 3
+            num_mb = len(MOTHERBOARD_COORDS)
+            if cfg_resp and len(cfg_resp) >= 36:
+                cfg = cfg_resp[4:]
+                if cfg[0x1B] > 0:
+                    num_mb = min(20, int(cfg[0x1B]))
+                num_argb = int(cfg[0x02])
+
+            self.num_leds = max(1, num_mb)
+            argb_from_zero = self.firmware.startswith("AULA3-AR32")
+            self.effect_channel = num_argb if argb_from_zero else 0
+            self.direct_channel = AURA_DIRECT_CH_MAINBOARD
+
+            # Build 2D coordinates along the motherboard I/O shroud vertical spine
+            if self.num_leds == len(MOTHERBOARD_COORDS):
+                self.coords = list(MOTHERBOARD_COORDS)
+            else:
+                self.coords = [
+                    (0.21, lerp(0.34, 0.54, i / max(1, self.num_leds - 1)))
+                    for i in range(self.num_leds)
+                ]
+
+            self._set_gen1()
+            if enter_direct:
+                self._send_effect(self.effect_channel, AURA_MODE_DIRECT, False)
+            return True
+        except Exception:
+            self.close()
+            return False
+
+    def update_leds(self, colors: list[tuple[int, int, int]]) -> bool:
+        if self.fd < 0:
+            return False
+        count = min(20, len(colors), self.num_leds)
+        if count <= 0:
+            return True
+        pkt = bytearray(AURA_PACKET_SIZE)
+        pkt[0] = AURA_REPORT_ID
+        pkt[1] = AURA_CMD_DIRECT
+        pkt[2] = self.direct_channel | AURA_DIRECT_APPLY
+        pkt[3] = 0x00
+        pkt[4] = count
+        off = 5
+        for i in range(count):
+            r, g, b = colors[i]
+            pkt[off] = r
+            pkt[off + 1] = g
+            pkt[off + 2] = b
+            off += 3
+        try:
+            os.write(self.fd, pkt)
+            return True
+        except OSError:
+            self.close()
+            return False
+
+    def restore_hardware_mode(self, mode: int = AURA_MODE_RAINBOW) -> None:
+        if self.fd < 0:
+            return
+        try:
+            self._send_effect(self.effect_channel, mode, False)
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        if self.fd >= 0:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = -1
+            self.path = None
+
+
+def restore_asus_aura_hardware(mode: int = AURA_MODE_RAINBOW) -> bool:
+    """Switch the ASUS Aura motherboard back out of Direct Mode into onboard Rainbow."""
+    aura = AsusAuraMainboardHid()
+    if aura.connect(enter_direct=False):
+        aura.restore_hardware_mode(mode)
+        aura.close()
+        return True
+    return False
+
+
 def build_led_coordinates(controllers: list[dict]) -> list[list[tuple[float, float]]]:
     """Map every LED of every controller onto the 2D physical case space (0..1, 0..1)."""
     hub_channels = fetch_hub_channel_labels()
@@ -622,6 +827,9 @@ def run_daemon() -> int:
 
     watcher = SchemeWatcher(SCHEME_PATH)
     client = OpenRGBClient()
+    aura = AsusAuraMainboardHid()
+    aura.connect(enter_direct=True)
+    aura._last_retry = time.monotonic()
 
     cur_pal = extract_palette()
     prev_pal = dict(cur_pal)
@@ -748,11 +956,53 @@ def run_daemon() -> int:
                 time.sleep(1.0)
                 continue
 
+            # Stream the exact same 2D living field to the ASUS Aura motherboard LEDs (best-effort, isolated)
+            if aura.fd < 0 and (now - aura._last_retry) >= 5.0:
+                aura._last_retry = now
+                aura.connect(enter_direct=True)
+            if aura.fd >= 0:
+                mb_colors: list[tuple[int, int, int]] = []
+                for x, y in aura.coords:
+                    w1 = 0.5 + 0.5 * math.sin(x * 3.1 + y * 2.2 + now * 0.42)
+                    w2 = 0.5 + 0.5 * math.sin(x * -2.4 + y * 3.4 - now * 0.31 + 1.3)
+                    dist_center = math.hypot(x - 0.45, y - 0.46)
+                    w3 = 0.5 + 0.5 * math.sin(dist_center * 5.2 - now * 0.65)
+
+                    bg_mix_1 = lerp_rgb(deep, pri, 0.25 + 0.75 * w1)
+                    bg_mix_2 = lerp_rgb(sec, ter, w2)
+                    bg = lerp_rgb(bg_mix_1, bg_mix_2, 0.38 + 0.34 * w3)
+                    bg_r = bg[0] * breath
+                    bg_g = bg[1] * breath
+                    bg_b = bg[2] * breath
+
+                    glow = 0.0
+                    for sx, sy, inv_r2, inten in wisp_samples:
+                        dx = x - sx
+                        dy = y - sy
+                        d2 = dx * dx + dy * dy
+                        if d2 < 0.22:
+                            g = inten * math.exp(-d2 * inv_r2 * 2.6)
+                            if g > glow:
+                                glow = g
+                            else:
+                                glow = min(1.0, glow + g * 0.28)
+
+                    glow = min(1.0, glow)
+                    out_c = (
+                        bg_r + (light[0] - bg_r) * glow,
+                        bg_g + (light[1] - bg_g) * glow,
+                        bg_b + (light[2] - bg_b) * glow,
+                    )
+                    mb_colors.append(gamma_encode_u8(out_c, 1.0))
+                aura.update_leds(mb_colors)
+
             elapsed = time.monotonic() - now
             sleep_for = frame_dt_target - elapsed
             if sleep_for > 0.001:
                 time.sleep(sleep_for)
     finally:
+        aura.restore_hardware_mode(AURA_MODE_RAINBOW)
+        aura.close()
         client.close()
         watcher.close()
         PID_FILE.unlink(missing_ok=True)
@@ -784,13 +1034,18 @@ def cmd_disable() -> dict:
     write_state(False)
     stop_daemon()
     set_openrgb_integration(False)
+    restore_asus_aura_hardware(AURA_MODE_RAINBOW)
     return {"enabled": False, "running": False}
 
 
 def cmd_status() -> dict:
     st = read_state()
     running, _ = is_daemon_running()
-    return {"enabled": bool(st.get("enabled", False)), "running": running}
+    return {
+        "enabled": bool(st.get("enabled", False)),
+        "running": running,
+        "auraDevice": AsusAuraMainboardHid.find_hidraw_path(),
+    }
 
 
 def main() -> int:
@@ -802,6 +1057,10 @@ def main() -> int:
         return 0
     if cmd == "disable":
         print(json.dumps(cmd_disable()))
+        return 0
+    if cmd == "restart":
+        stop_daemon()
+        print(json.dumps(cmd_enable()))
         return 0
     if cmd == "toggle":
         cur = cmd_status()
