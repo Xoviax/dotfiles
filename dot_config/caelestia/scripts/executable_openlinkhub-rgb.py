@@ -714,16 +714,20 @@ class LivingWisp:
 
 
 class SchemeWatcher:
-    """Zero-CPU kernel inotify watcher on ~/.local/state/caelestia/scheme.json."""
+    """Debounced kernel inotify watcher (with 1s stat fallback) on scheme.json."""
 
     IN_CLOSE_WRITE = 0x00000008
     IN_MOVED_TO = 0x00000080
     IN_CREATE = 0x00000100
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, debounce_sec: float = 0.15, fallback_sec: float = 1.0) -> None:
         self.path = path
+        self.debounce_sec = debounce_sec
+        self.fallback_sec = fallback_sec
         self.fd = -1
         self.last_mtime_ns = self._mtime()
+        self.last_fallback_check = time.monotonic()
+        self.pending_since = 0.0
         try:
             libc = ctypes.CDLL("libc.so.6", use_errno=True)
             fd = libc.inotify_init1(0o0004000 | 0o2000000)  # NONBLOCK | CLOEXEC
@@ -744,18 +748,35 @@ class SchemeWatcher:
         except OSError:
             return 0
 
-    def poll_changed(self) -> bool:
+    def sync_mtime(self) -> None:
+        self.last_mtime_ns = self._mtime()
+        self.last_fallback_check = time.monotonic()
+        self.pending_since = 0.0
+
+    def poll_changed(self, now: float | None = None) -> bool:
+        if now is None:
+            now = time.monotonic()
+        should_stat = self.fd < 0
         if self.fd >= 0:
             r, _, _ = select.select([self.fd], [], [], 0.0)
-            if not r:
-                return False
-            try:
-                os.read(self.fd, 4096)
-            except OSError:
-                pass
-        cur = self._mtime()
-        if cur != self.last_mtime_ns:
-            self.last_mtime_ns = cur
+            if r:
+                try:
+                    os.read(self.fd, 4096)
+                except OSError:
+                    pass
+                should_stat = True
+        if not should_stat and (now - self.last_fallback_check) >= self.fallback_sec:
+            should_stat = True
+
+        if should_stat:
+            self.last_fallback_check = now
+            cur = self._mtime()
+            if cur != self.last_mtime_ns:
+                self.last_mtime_ns = cur
+                self.pending_since = now
+
+        if self.pending_since > 0.0 and (now - self.pending_since) >= self.debounce_sec:
+            self.pending_since = 0.0
             return True
         return False
 
@@ -863,6 +884,11 @@ def run_daemon() -> int:
                     time.sleep(0.15)
                     client.connect()
                     led_coords = build_led_coordinates(client.controllers)
+                    cur_pal = extract_palette()
+                    prev_pal = dict(cur_pal)
+                    target_pal = dict(cur_pal)
+                    fading = False
+                    watcher.sync_mtime()
                     connected = True
                 except Exception:
                     time.sleep(2.0)
@@ -872,7 +898,7 @@ def run_daemon() -> int:
             dt = min(0.1, max(0.005, now - last_frame))
             last_frame = now
 
-            if watcher.poll_changed():
+            if watcher.poll_changed(now):
                 prev_pal = dict(cur_pal)
                 target_pal = extract_palette()
                 fade_start = now

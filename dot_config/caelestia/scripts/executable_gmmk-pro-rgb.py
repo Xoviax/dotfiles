@@ -652,8 +652,12 @@ def run_daemon() -> int:
     cur_path: str | None = None
     direct_supported = False
     direct_led_count = 0
-    last_scheme_mtime: float = -1.0
-    last_state_mtime: float = -1.0
+    try:
+        last_scheme_mtime_ns: int = SCHEME_PATH.stat().st_mtime_ns if SCHEME_PATH.is_file() else 0
+    except OSError:
+        last_scheme_mtime_ns = 0
+    scheme_pending_since: float = 0.0
+    last_state_mtime_ns: int = -1
     mode = load_state().get("mode", "scheme")
     base_brightness = int(load_state().get("baseBrightness", 255))
     effect_speed = int(load_state().get("effectSpeed", 128))
@@ -677,11 +681,11 @@ def run_daemon() -> int:
         while running:
             # Reload saved state (mode / baseBrightness) when changed
             try:
-                st_m = STATE_FILE.stat().st_mtime if STATE_FILE.is_file() else 0.0
+                st_m = STATE_FILE.stat().st_mtime_ns if STATE_FILE.is_file() else 0
             except OSError:
-                st_m = 0.0
-            if st_m != last_state_mtime:
-                last_state_mtime = st_m
+                st_m = 0
+            if st_m != last_state_mtime_ns:
+                last_state_mtime_ns = st_m
                 st = load_state()
                 new_mode = st.get("mode", "off")
                 new_br = int(st.get("baseBrightness", 255))
@@ -698,16 +702,20 @@ def run_daemon() -> int:
                         dev.set_brightness(new_br, save=False)
                 base_brightness = new_br
 
-            # Reload Caelestia scheme.json when changed
+            # Reload Caelestia scheme.json when changed (debounced 150ms for multi-write bursts)
             try:
-                sc_m = SCHEME_PATH.stat().st_mtime if SCHEME_PATH.is_file() else 0.0
+                sc_m = SCHEME_PATH.stat().st_mtime_ns if SCHEME_PATH.is_file() else 0
             except OSError:
-                sc_m = 0.0
-            if sc_m != last_scheme_mtime:
-                last_scheme_mtime = sc_m
+                sc_m = 0
+            now_mono = time.monotonic()
+            if sc_m != last_scheme_mtime_ns:
+                last_scheme_mtime_ns = sc_m
+                scheme_pending_since = now_mono
+            if scheme_pending_since > 0.0 and (now_mono - scheme_pending_since) >= 0.15:
+                scheme_pending_since = 0.0
                 pal_prev = dict(pal_cur)
                 pal_cur = extract_palette()
-                fade_start = time.monotonic()
+                fade_start = now_mono
                 applied_scheme_to_dev = False
 
             # Hotplug discovery

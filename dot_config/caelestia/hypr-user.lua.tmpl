@@ -256,10 +256,11 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/caelestia/scripts/clipsync.py daemon")
 {{- end }}
     -- Auto-sync Glorious GMMK Pro VIA RGB to Caelestia palette when connected (desktop & laptop)
-    hl.exec_cmd("~/.config/caelestia/scripts/gmmk-pro-rgb.py autostart")
+    -- Brief delay lets waywallen-theme-sync / caelestia finish any boot-time scheme.json refresh first
+    hl.exec_cmd("sleep 2 && ~/.config/caelestia/scripts/gmmk-pro-rgb.py autostart")
 {{- if .isDesktop }}
     -- Restore custom Caelestia living PC RGB sync via OpenLinkHub if enabled
-    hl.exec_cmd("~/.config/caelestia/scripts/openlinkhub-rgb.py autostart")
+    hl.exec_cmd("sleep 2 && ~/.config/caelestia/scripts/openlinkhub-rgb.py autostart")
     -- Re-upload Kitty ANSI palette after NVIDIA suspend/resume so tclock digits never turn black
     hl.exec_cmd("~/.config/caelestia/scripts/kitty-wake-restore.sh watch")
     -- Ensure swaync doesn't steal org.freedesktop.Notifications via D-Bus race on boot
