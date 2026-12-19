@@ -29,6 +29,15 @@ Singleton {
     property real thirdPartyWeekly: -1
     property string thirdPartyWeeklyReset: ""
 
+    // Daily vibe-coding budget (1/7 = 14.29% of Weekly Limit per day)
+    property bool dailyEnabled: true
+    property real dailyRemaining: -1
+    property real dailyUsedWeekly: 0
+    property real dailyRemainingWeekly: -1
+    property real dailyBudgetWeekly: 1.0 / 7.0
+    property bool dailyExceeded: false
+    property string dailyReset: ""
+
     // Conversation lists
     property var favorites: []
     property var recent: []
@@ -74,6 +83,15 @@ Singleton {
                 root.thirdPartyWeekly = Number(d.thirdParty.weekly.remaining ?? -1);
                 root.thirdPartyWeeklyReset = String(d.thirdParty.weekly.resetTime || "");
             }
+            if (d.daily) {
+                root.dailyEnabled = d.daily.enabled !== undefined ? Boolean(d.daily.enabled) : true;
+                root.dailyRemaining = Number(d.daily.remainingFraction ?? -1);
+                root.dailyUsedWeekly = Number(d.daily.usedFraction ?? 0);
+                root.dailyRemainingWeekly = Number(d.daily.remainingWeeklyFraction ?? -1);
+                root.dailyBudgetWeekly = Number(d.daily.budgetFraction ?? (1.0 / 7.0));
+                root.dailyExceeded = Boolean(d.daily.exceeded);
+                root.dailyReset = String(d.daily.resetTime || "");
+            }
             if (Array.isArray(d.favorites))
                 root.favorites = d.favorites;
             if (Array.isArray(d.recent))
@@ -112,8 +130,15 @@ Singleton {
         favProc.running = true;
     }
 
+    function toggleDailyLimit(): void {
+        if (dailyProc.running)
+            return;
+        dailyProc.command = ["python3", root.dataScript, "toggle-daily"];
+        dailyProc.running = true;
+    }
+
     function launchAgy(args: list<string>): void {
-        const agyCmd = `export PATH="${root.homeDir}/.gemini/antigravity-cli/bin:${root.homeDir}/.local/bin:$PATH"; exec agy "$@"`;
+        const agyCmd = `export AGY_INTERACTIVE_HOLD=1 PATH="${root.homeDir}/.local/bin:${root.homeDir}/.gemini/antigravity-cli/bin:$PATH"; exec "${root.homeDir}/.config/caelestia/scripts/agy-guarded.sh" "$@"`;
         Quickshell.execDetached([root.kittyLauncher, "bash", "-c", agyCmd, "_"].concat(args));
     }
 
@@ -259,6 +284,13 @@ Singleton {
 
     Process {
         id: favProc
+        stdout: StdioCollector {
+            onStreamFinished: root.applyPayload(text)
+        }
+    }
+
+    Process {
+        id: dailyProc
         stdout: StdioCollector {
             onStreamFinished: root.applyPayload(text)
         }

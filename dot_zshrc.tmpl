@@ -39,6 +39,11 @@ alias vencord-repair='sh -c "$(curl -sS https://vencord.dev/install.sh)"'
 # User local bin
 export PATH="{{ .chezmoi.homeDir }}/.local/bin:$PATH"
 
+# Antigravity CLI daily vibe-limit guard (14.29% Weekly Limit/day)
+if [[ -x "$HOME/.config/caelestia/scripts/agy-guarded.sh" ]]; then
+  alias agy="$HOME/.config/caelestia/scripts/agy-guarded.sh"
+fi
+
 # Caelestia btop alias (active ONLY under Hyprland; KDE Plasma stays Catppuccin Mocha)
 if [[ -n "$HYPRLAND_INSTANCE_SIGNATURE" && -f "$HOME/.config/caelestia/btop.conf" ]]; then
   alias btop="btop -c $HOME/.config/caelestia/btop.conf --themes-dir $HOME/.config/btop/themes"

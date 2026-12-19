@@ -5,6 +5,8 @@ Subcommands:
   refresh                 Fetch live `agy usage --json` + `agy conversations list`, update cache, print JSON
   conversations           Fast local-only refresh of conversations + favorites (preserves cached quota)
   toggle-fav <id> [title] Toggle favorite star for a conversation ID, update cache immediately, print JSON
+  toggle-daily            Toggle CLI daily-limit enforcement on/off, update state & cache, print JSON
+  daily-check             Fast check for the `agy` CLI wrapper (refreshes usage if >60s old), print JSON
   read                    Print current cached JSON (or empty default skeleton)
 """
 
@@ -25,8 +27,11 @@ from typing import Any
 HOME = Path.home()
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "caelestia"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "caelestia"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state") / "caelestia"
 CACHE_FILE = CACHE_DIR / "agy-widget.json"
 FAV_FILE = CONFIG_DIR / "agy-favorites.json"
+DAILY_BUDGET_FILE = STATE_DIR / "agy-daily-budget.json"
+DAILY_WEEKLY_FRACTION = 1.0 / 7.0  # 14.2857% of Weekly Limit per day
 
 CONV_ROW_RE = re.compile(
     r"^([0-9a-fA-F-]{36})\s+"
@@ -38,18 +43,101 @@ CONV_ROW_RE = re.compile(
 
 
 def find_agy() -> str | None:
-    found = shutil.which("agy")
-    if found:
-        return found
     for cand in (
-        HOME / ".gemini" / "antigravity-cli" / "bin" / "agy",
         HOME / ".local" / "bin" / "agy",
+        HOME / ".gemini" / "antigravity-cli" / "bin" / "agy",
         Path("/usr/local/bin/agy"),
         Path("/usr/bin/agy"),
     ):
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
-    return None
+    return shutil.which("agy")
+
+
+def default_daily_budget() -> dict[str, Any]:
+    return {
+        "enabled": True,
+        "date": "",
+        "startRemaining": -1.0,
+        "weeklyResetTime": "",
+        "dailyFraction": DAILY_WEEKLY_FRACTION,
+    }
+
+
+def load_daily_budget() -> dict[str, Any]:
+    raw = load_json(DAILY_BUDGET_FILE, None)
+    base = default_daily_budget()
+    if isinstance(raw, dict):
+        base["enabled"] = bool(raw.get("enabled", True))
+        base["date"] = str(raw.get("date", "") or "")
+        try:
+            base["startRemaining"] = float(raw.get("startRemaining", -1.0))
+        except Exception:
+            base["startRemaining"] = -1.0
+        base["weeklyResetTime"] = str(raw.get("weeklyResetTime", "") or "")
+    return base
+
+
+def compute_daily_status(state: dict[str, Any], save_baseline: bool = True) -> dict[str, Any]:
+    """Track daily consumption against 1/7 (14.29%) of Gemini's Weekly Limit."""
+    budget = load_daily_budget()
+    today_str = dt.date.today().isoformat()
+    weekly = (state.get("gemini") or {}).get("weekly") or {}
+    try:
+        cur_rem = float(weekly.get("remaining", -1.0))
+    except Exception:
+        cur_rem = -1.0
+    cur_reset = str(weekly.get("resetTime", "") or "")
+
+    now_local = dt.datetime.now()
+    next_midnight = (now_local + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    reset_iso = next_midnight.astimezone().isoformat()
+
+    if cur_rem < 0.0:
+        return {
+            "enabled": budget["enabled"],
+            "date": today_str,
+            "budgetFraction": DAILY_WEEKLY_FRACTION,
+            "startRemaining": budget["startRemaining"],
+            "usedFraction": 0.0,
+            "remainingFraction": -1.0,
+            "remainingWeeklyFraction": -1.0,
+            "exceeded": False,
+            "resetTime": reset_iso,
+        }
+
+    # Reset baseline at local midnight OR if the weekly quota itself refreshed upward
+    start_rem = budget["startRemaining"]
+    need_reset = (
+        budget["date"] != today_str
+        or start_rem < 0.0
+        or (cur_rem - start_rem) > 0.05
+        or (budget["weeklyResetTime"] and cur_reset and budget["weeklyResetTime"] != cur_reset and cur_rem > start_rem)
+    )
+    if need_reset:
+        budget["date"] = today_str
+        budget["startRemaining"] = cur_rem
+        budget["weeklyResetTime"] = cur_reset
+        start_rem = cur_rem
+        if save_baseline:
+            atomic_write_json(DAILY_BUDGET_FILE, budget)
+
+    used_weekly = max(0.0, start_rem - cur_rem)
+    remaining_weekly = min(cur_rem, max(0.0, DAILY_WEEKLY_FRACTION - used_weekly))
+    remaining_norm = max(0.0, min(1.0, remaining_weekly / DAILY_WEEKLY_FRACTION))
+    exceeded = used_weekly >= DAILY_WEEKLY_FRACTION - 1e-6 or cur_rem <= 1e-6
+
+    return {
+        "enabled": budget["enabled"],
+        "date": today_str,
+        "budgetFraction": DAILY_WEEKLY_FRACTION,
+        "startRemaining": start_rem,
+        "usedFraction": used_weekly,
+        "remainingFraction": remaining_norm,
+        "remainingWeeklyFraction": remaining_weekly,
+        "exceeded": exceeded,
+        "resetTime": reset_iso,
+    }
 
 
 def default_state() -> dict[str, Any]:
@@ -66,6 +154,7 @@ def default_state() -> dict[str, Any]:
             "fiveHour": {"remaining": -1.0, "resetTime": ""},
             "weekly": {"remaining": -1.0, "resetTime": ""},
         },
+        "daily": compute_daily_status({}, save_baseline=False),
         "favorites": [],
         "recent": [],
         "allConversations": [],
@@ -271,6 +360,7 @@ def cmd_read() -> dict[str, Any]:
     if not isinstance(state, dict):
         state = default_state()
     state["available"] = find_agy() is not None
+    state["daily"] = compute_daily_status(state, save_baseline=True)
     favs = load_favorites()
     apply_favorites_split(state, favs)
     return state
@@ -291,6 +381,7 @@ def cmd_conversations() -> dict[str, Any]:
         state["convUpdatedAt"] = int(time.time())
     favs = load_favorites()
     apply_favorites_split(state, favs)
+    state["daily"] = compute_daily_status(state, save_baseline=True)
     atomic_write_json(CACHE_FILE, state)
     return state
 
@@ -320,6 +411,7 @@ def cmd_refresh() -> dict[str, Any]:
 
     favs = load_favorites()
     apply_favorites_split(state, favs)
+    state["daily"] = compute_daily_status(state, save_baseline=True)
     atomic_write_json(CACHE_FILE, state)
     return state
 
@@ -341,6 +433,23 @@ def cmd_toggle_fav(cid: str, title: str = "") -> dict[str, Any]:
     return state
 
 
+def cmd_toggle_daily() -> dict[str, Any]:
+    budget = load_daily_budget()
+    budget["enabled"] = not budget["enabled"]
+    atomic_write_json(DAILY_BUDGET_FILE, budget)
+    state = cmd_read()
+    atomic_write_json(CACHE_FILE, state)
+    return state
+
+
+def cmd_daily_check() -> dict[str, Any]:
+    state = cmd_read()
+    now = int(time.time())
+    if now - int(state.get("updatedAt") or 0) > 60:
+        state = cmd_refresh()
+    return state
+
+
 def main() -> int:
     action = sys.argv[1] if len(sys.argv) > 1 else "refresh"
     if action == "read":
@@ -349,6 +458,10 @@ def main() -> int:
         data = cmd_conversations()
     elif action == "refresh":
         data = cmd_refresh()
+    elif action == "toggle-daily":
+        data = cmd_toggle_daily()
+    elif action == "daily-check":
+        data = cmd_daily_check()
     elif action == "toggle-fav":
         if len(sys.argv) < 3 or not sys.argv[2].strip():
             print("Usage: agy-widget-data.py toggle-fav <conversation-id> [title]", file=sys.stderr)

@@ -129,16 +129,61 @@ Item {
                 anchors.rightMargin: Tokens.padding.medium
                 spacing: Tokens.spacing.small
 
-                StyledText {
-                    text: "GEMINI MODELS"
-                    font: Tokens.font.label.small
-                    color: Colours.palette.m3onSurfaceVariant
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Tokens.spacing.small
+
+                    StyledText {
+                        text: "GEMINI MODELS"
+                        font: Tokens.font.label.small
+                        color: Colours.palette.m3onSurfaceVariant
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                    }
+
+                    StyledRect {
+                        implicitWidth: capLabel.implicitWidth + 14
+                        implicitHeight: 20
+                        radius: Tokens.rounding.full
+                        color: Antigravity.dailyEnabled
+                               ? (Antigravity.dailyExceeded ? Qt.alpha(Colours.palette.m3error, 0.2) : Qt.alpha(Colours.palette.m3primary, 0.16))
+                               : Colours.tPalette.m3surfaceContainerHighest
+
+                        StateLayer {
+                            radius: Tokens.rounding.full
+                            color: Antigravity.dailyEnabled ? Colours.palette.m3primary : Colours.palette.m3onSurface
+                            onClicked: Antigravity.toggleDailyLimit()
+                        }
+
+                        StyledText {
+                            id: capLabel
+                            anchors.centerIn: parent
+                            text: Antigravity.dailyEnabled
+                                  ? (Antigravity.dailyExceeded ? "Daily Cap: Hit" : "Daily Cap: 14.29%")
+                                  : "Daily Cap: Off"
+                            font: Tokens.font.label.small
+                            color: Antigravity.dailyEnabled
+                                   ? (Antigravity.dailyExceeded ? Colours.palette.m3error : Colours.palette.m3primary)
+                                   : Colours.palette.m3onSurfaceVariant
+                        }
+                    }
                 }
 
                 QuotaRow {
                     label: "5-Hour Limit"
                     fraction: Antigravity.gemini5h
                     resetIso: Antigravity.gemini5hReset
+                }
+
+                QuotaRow {
+                    label: "Daily Limit"
+                    fraction: Antigravity.dailyRemaining
+                    resetIso: Antigravity.dailyReset
+                    valueText: Antigravity.dailyRemainingWeekly < 0
+                               ? "--"
+                               : `${(Antigravity.dailyRemainingWeekly * 100).toFixed(1)}% / ${(Antigravity.dailyBudgetWeekly * 100).toFixed(1)}%`
                 }
 
                 QuotaRow {
@@ -407,6 +452,7 @@ Item {
         required property string label
         required property real fraction
         required property string resetIso
+        property string valueText: ""
 
         readonly property real clamped: Math.max(0, Math.min(1, fraction))
         readonly property color fillColour: Antigravity.quotaColour(fraction)
@@ -420,13 +466,11 @@ Item {
             spacing: Tokens.spacing.small
 
             StyledText {
+                Layout.fillWidth: true
                 text: qRow.label
                 font: Tokens.font.body.small
                 color: Colours.palette.m3onSurface
-            }
-
-            Item {
-                Layout.fillWidth: true
+                elide: Text.ElideRight
             }
 
             StyledText {
@@ -437,7 +481,7 @@ Item {
             }
 
             StyledText {
-                text: Antigravity.formatPct(qRow.fraction)
+                text: qRow.valueText.length > 0 ? qRow.valueText : Antigravity.formatPct(qRow.fraction)
                 font: Tokens.font.body.builders.small.weight(Font.DemiBold).build()
                 color: qRow.fillColour
             }
