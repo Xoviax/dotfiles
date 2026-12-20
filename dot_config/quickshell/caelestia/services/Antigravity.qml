@@ -9,6 +9,7 @@ Singleton {
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string dataScript: `${homeDir}/.config/caelestia/scripts/agy-widget-data.py`
+    readonly property string localLlmScript: `${homeDir}/.config/caelestia/scripts/local-llm.py`
     readonly property string kittyLauncher: `${homeDir}/.config/caelestia/scripts/launch-kitty.sh`
 
     property bool available: true
@@ -41,6 +42,17 @@ Singleton {
     // Conversation lists
     property var favorites: []
     property var recent: []
+
+    // On-demand Local LLM (Ollama + Claude Code + AnythingLLM)
+    property bool ollamaInstalled: false
+    property bool ollamaRunning: false
+    property bool localBusy: false
+    property string loadedModel: ""
+    property int localVramMb: 0
+    property string localDefaultModel: "gemma4:12b"
+    property bool anythingLlmAvailable: false
+    property bool claudeAvailable: false
+    property string localLlmError: ""
 
     readonly property bool hasActiveChat: {
         for (let i = 0; i < favorites.length; i++)
@@ -135,6 +147,61 @@ Singleton {
             return;
         dailyProc.command = ["python3", root.dataScript, "toggle-daily"];
         dailyProc.running = true;
+    }
+
+    function applyLocalLlmPayload(raw: string): void {
+        const trimmed = (raw || "").trim();
+        if (!trimmed)
+            return;
+        try {
+            const d = JSON.parse(trimmed);
+            if (typeof d.ollamaInstalled === "boolean")
+                root.ollamaInstalled = d.ollamaInstalled;
+            if (typeof d.ollamaRunning === "boolean")
+                root.ollamaRunning = d.ollamaRunning;
+            root.loadedModel = String(d.loadedModel || "");
+            root.localVramMb = Number(d.vramMb || 0);
+            if (d.defaultModel)
+                root.localDefaultModel = String(d.defaultModel);
+            if (typeof d.anythingLlmAvailable === "boolean")
+                root.anythingLlmAvailable = d.anythingLlmAvailable;
+            if (typeof d.claudeAvailable === "boolean")
+                root.claudeAvailable = d.claudeAvailable;
+            root.localLlmError = String(d.error || "");
+        } catch (e) {
+            console.warn("Local LLM JSON parse error:", e);
+        }
+    }
+
+    function refreshLocalLlm(): void {
+        if (localLlmProc.running)
+            return;
+        localLlmProc.command = ["python3", root.localLlmScript, "status"];
+        localLlmProc.running = true;
+    }
+
+    function toggleOllama(): void {
+        if (localLlmProc.running)
+            return;
+        root.localBusy = true;
+        localLlmProc.command = ["python3", root.localLlmScript, "toggle"];
+        localLlmProc.running = true;
+    }
+
+    function launchLocalClaude(): void {
+        if (localLlmProc.running)
+            return;
+        root.localBusy = true;
+        localLlmProc.command = ["python3", root.localLlmScript, "launch-claude", root.localDefaultModel];
+        localLlmProc.running = true;
+    }
+
+    function launchAnythingLlm(): void {
+        if (localLlmProc.running)
+            return;
+        root.localBusy = true;
+        localLlmProc.command = ["python3", root.localLlmScript, "launch-anythingllm"];
+        localLlmProc.running = true;
     }
 
     function launchAgy(args: list<string>): void {
@@ -294,5 +361,13 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: root.applyPayload(text)
         }
+    }
+
+    Process {
+        id: localLlmProc
+        stdout: StdioCollector {
+            onStreamFinished: root.applyLocalLlmPayload(text)
+        }
+        onExited: root.localBusy = false
     }
 }

@@ -27,6 +27,7 @@ Item {
         // Fast local refresh of recent chats if older than 20s
         if (Antigravity.nowEpoch - Antigravity.convUpdatedAt > 20)
             Antigravity.refreshConversations();
+        Antigravity.refreshLocalLlm();
     }
 
     ColumnLayout {
@@ -431,6 +432,124 @@ Item {
                 onClicked: {
                     root.popouts.hasCurrent = false;
                     Antigravity.launchContinue();
+                }
+            }
+        }
+
+        // ── On-Demand Local LLM Card (Ollama + Claude Local + AnythingLLM) ──
+        StyledRect {
+            visible: Antigravity.ollamaInstalled || Antigravity.anythingLlmAvailable
+            Layout.fillWidth: true
+            implicitHeight: localCol.implicitHeight + Tokens.padding.small * 2
+            radius: Tokens.rounding.large
+            color: Colours.tPalette.m3surfaceContainer
+
+            ColumnLayout {
+                id: localCol
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Tokens.padding.medium
+                anchors.rightMargin: Tokens.padding.medium
+                spacing: Tokens.spacing.small
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Tokens.spacing.small
+
+                    StyledText {
+                        text: "LOCAL LLM"
+                        font: Tokens.font.label.small
+                        color: Colours.palette.m3onSurfaceVariant
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        text: {
+                            if (Antigravity.localBusy)
+                                return Antigravity.ollamaRunning ? "Stopping..." : "Starting Ollama...";
+                            if (!Antigravity.ollamaRunning)
+                                return "On-demand · Stopped";
+                            if (Antigravity.loadedModel.length > 0) {
+                                const gb = (Antigravity.localVramMb / 1024).toFixed(1);
+                                return Antigravity.localVramMb > 0 ? `${Antigravity.loadedModel} · ${gb}G` : Antigravity.loadedModel;
+                            }
+                            return `Ready · ${Antigravity.localDefaultModel}`;
+                        }
+                        font: Tokens.font.label.small
+                        color: Antigravity.ollamaRunning ? Colours.palette.m3primary : Colours.palette.m3outline
+                        elide: Text.ElideRight
+                    }
+
+                    StyledRect {
+                        visible: Antigravity.ollamaInstalled
+                        implicitWidth: ollamaBtnLabel.implicitWidth + 14
+                        implicitHeight: 20
+                        radius: Tokens.rounding.full
+                        color: Antigravity.ollamaRunning
+                               ? Qt.alpha(Colours.palette.m3primary, 0.18)
+                               : Colours.tPalette.m3surfaceContainerHighest
+
+                        StateLayer {
+                            disabled: Antigravity.localBusy
+                            radius: Tokens.rounding.full
+                            color: Antigravity.ollamaRunning ? Colours.palette.m3primary : Colours.palette.m3onSurface
+                            onClicked: Antigravity.toggleOllama()
+                        }
+
+                        StyledText {
+                            id: ollamaBtnLabel
+                            anchors.centerIn: parent
+                            text: Antigravity.ollamaRunning ? "Stop" : "Start"
+                            font: Tokens.font.label.small
+                            color: Antigravity.ollamaRunning ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Tokens.spacing.small
+
+                    IconTextButton {
+                        visible: Antigravity.claudeAvailable && Antigravity.ollamaInstalled
+                        Layout.fillWidth: true
+                        isRound: true
+                        inactiveColour: Colours.tPalette.m3surfaceContainerHigh
+                        inactiveOnColour: Colours.palette.m3onSurface
+                        verticalPadding: Tokens.padding.extraSmall
+                        icon: "terminal"
+                        text: "Claude Local"
+                        onClicked: {
+                            root.popouts.hasCurrent = false;
+                            Antigravity.launchLocalClaude();
+                        }
+                    }
+
+                    IconTextButton {
+                        visible: Antigravity.anythingLlmAvailable
+                        Layout.fillWidth: true
+                        isRound: true
+                        inactiveColour: Colours.tPalette.m3surfaceContainerHigh
+                        inactiveOnColour: Colours.palette.m3onSurface
+                        verticalPadding: Tokens.padding.extraSmall
+                        icon: "forum"
+                        text: "AnythingLLM"
+                        onClicked: {
+                            root.popouts.hasCurrent = false;
+                            Antigravity.launchAnythingLlm();
+                        }
+                    }
+                }
+
+                StyledText {
+                    visible: Antigravity.localLlmError.length > 0
+                    Layout.fillWidth: true
+                    text: Antigravity.localLlmError
+                    font: Tokens.font.label.small
+                    color: Colours.palette.m3error
+                    elide: Text.ElideRight
                 }
             }
         }

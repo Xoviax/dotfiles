@@ -73,6 +73,16 @@ else
     echo "    Skipped OpenLinkHub restore: install 'openlinkhub' first, then re-run this script."
 fi
 
+echo "==> [5/5] Installing on-demand Ollama polkit rule & CUDA environment drop-in..."
+install -Dm644 \
+    "$SCRIPT_DIR/etc/polkit-1/rules.d/50-ollama.rules" \
+    /etc/polkit-1/rules.d/50-ollama.rules
+install -Dm644 \
+    "$SCRIPT_DIR/etc/systemd/system/ollama.service.d/environment.conf" \
+    /etc/systemd/system/ollama.service.d/environment.conf
+systemctl daemon-reload
+systemctl disable ollama.service >/dev/null 2>&1 || true
+
 echo ""
 echo "System setup complete! Now run (as your regular user, without sudo):"
 echo "  systemctl --user daemon-reload"
