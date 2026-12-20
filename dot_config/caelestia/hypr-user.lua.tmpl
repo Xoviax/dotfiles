@@ -11,6 +11,13 @@ hl.env("GDK_SCALE", "1")
 -- Keep KDE Qt platform theme instead of qtengine so Plasma stays Catppuccin Mocha
 hl.env("QT_QPA_PLATFORMTHEME", "kde")
 
+-- Prevent nvidia-drm CRTC atomic commit failure / cropped scanout on HDR-capable DP-3
+hl.config({
+    render = {
+        cm_auto_hdr = 0,
+    },
+})
+
 ------------------
 ---- MONITORS ----
 ------------------
@@ -28,6 +35,8 @@ hl.monitor({
     mode     = "2560x1440@164.83",
     position = "1920x0",
     scale    = 1,
+    bitdepth = 8,
+    cm       = "srgb",
 })
 
 -- BenQ GW2470 (Portrait Right / 90° clockwise)
