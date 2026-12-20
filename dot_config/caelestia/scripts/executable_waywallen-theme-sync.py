@@ -242,7 +242,7 @@ def pick_active_wallpaper_id(cfg: dict) -> tuple[str | None, str]:
                 return wid, f"display:{name}"
 
     for cid, ccfg in canvases_cfg.items():
-        if isinstance(ccfg, dict):
+        if isinstance(ccfg, dict) and ccfg.get("members"):
             wid = str(ccfg.get("last_wallpaper") or "").strip()
             if wid:
                 return wid, f"canvas:{cid}"
@@ -1287,6 +1287,11 @@ def watch() -> None:
         set_caelestia_background_enabled(True)
     else:
         set_caelestia_background_enabled(False)
+        # On boot, wait briefly for waywallen-layer-shell IPC to register monitors so we pick the real primary display
+        for _ in range(16):
+            if get_displays():
+                break
+            time.sleep(0.25)
         sync_once(force=False, from_waywallen_event=False)
 
     # Keep Steam Workshop subscription dates synced into Waywallen's Last modified order
