@@ -12,6 +12,7 @@ Scope {
 
     property bool pausedWaywallen: false
     readonly property string waywallenSwitch: `${Quickshell.env("HOME")}/.local/bin/waywallen-switch`
+    readonly property string localLlmScript: `${Quickshell.env("HOME")}/.config/caelestia/scripts/local-llm.py`
 
     function applyGameMode(): void {
         Hypr.extras.applyOptions(GlobalConfig.utilities.gameMode.options);
@@ -37,6 +38,7 @@ Scope {
         if (RuntimeState.gameMode) {
             root.applyGameMode();
             root.pauseWaywallenForGameMode();
+            Quickshell.execDetached(["python3", root.localLlmScript, "stop"]);
             if (GlobalConfig.utilities.toasts.gameModeChanged)
                 Toaster.toast(Tr.tr("Game mode enabled"), Tr.tr("Disabled Hyprland animations, blur, gaps and shadows"), "gamepad");
         } else if (enableDisable) {
