@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Blueman Applet
-Comment=Disable blueman-applet autostart (Caelestia Shell and KDE Plasma handle Bluetooth natively)
+Comment=Run blueman-applet as BlueZ pairing/auth agent in Hyprland (KDE uses bluedevil)
 Exec=blueman-applet
-Hidden=true
+NotShowIn=KDE;
+Hidden=false
