@@ -230,6 +230,12 @@ Item {
             } else if (CommandHub.hubMode && text.length === 0 && curId === "kb-speed-slider") {
                 CommandHub.stepKbRgbSpeed(-13);
                 event.accepted = true;
+            } else if (CommandHub.hubMode && text.length === 0 && curId === "wiz-brightness-slider") {
+                CommandHub.stepWizRgbBrightness(-5);
+                event.accepted = true;
+            } else if (CommandHub.hubMode && text.length === 0 && curId === "wiz-interval-slider") {
+                CommandHub.stepWizRgbInterval(-5);
+                event.accepted = true;
             }
         }
 
@@ -243,6 +249,12 @@ Item {
                 event.accepted = true;
             } else if (CommandHub.hubMode && text.length === 0 && curId === "kb-speed-slider") {
                 CommandHub.stepKbRgbSpeed(13);
+                event.accepted = true;
+            } else if (CommandHub.hubMode && text.length === 0 && curId === "wiz-brightness-slider") {
+                CommandHub.stepWizRgbBrightness(5);
+                event.accepted = true;
+            } else if (CommandHub.hubMode && text.length === 0 && curId === "wiz-interval-slider") {
+                CommandHub.stepWizRgbInterval(5);
                 event.accepted = true;
             }
         }

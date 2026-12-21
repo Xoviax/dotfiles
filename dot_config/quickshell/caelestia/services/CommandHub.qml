@@ -19,6 +19,14 @@ Singleton {
     property var navStack: []
     property int stateTick: 0
     property bool pcRgbEnabled: false
+    property bool wizRgbRunning: false
+    property string wizRgbMode: "off"
+    property int wizRgbBrightness: 60
+    property int wizRgbInterval: 10
+    property int wizRgbSelectedCount: 0
+    property int wizRgbTotalCount: 0
+    property var wizRgbRooms: []
+    property var wizRgbBulbs: []
     property bool kbRgbConnected: false
     property string kbRgbMode: "off"
     property int kbRgbEffect: -1
@@ -220,6 +228,148 @@ Singleton {
         }
     }
 
+    function applyWizRgbJson(raw: string): var {
+        try {
+            const data = JSON.parse(raw);
+            root.wizRgbMode = data.mode || "off";
+            root.wizRgbRunning = !!data.running;
+            root.wizRgbBrightness = (typeof data.brightness === "number") ? data.brightness : 60;
+            root.wizRgbInterval = (typeof data.interval === "number") ? data.interval : 10;
+            root.wizRgbSelectedCount = (typeof data.selectedCount === "number") ? data.selectedCount : 0;
+            root.wizRgbTotalCount = (typeof data.totalCount === "number") ? data.totalCount : 0;
+            root.wizRgbRooms = Array.isArray(data.rooms) ? data.rooms : [];
+            root.wizRgbBulbs = Array.isArray(data.bulbs) ? data.bulbs : [];
+            root.stateTick++;
+            return data;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function refreshWizRgbStatus(): void {
+        if (isLaptopHost || wizStatusProc.running)
+            return;
+        wizStatusProc.running = true;
+    }
+
+    property string pendingWizToastTitle: ""
+    property string pendingWizToastBody: ""
+    property int pendingWizBrightness: -1
+    property int pendingWizInterval: -1
+
+    function setWizRgbBrightnessLive(val: int): void {
+        const clamped = Math.max(10, Math.min(100, val));
+        wizRgbBrightness = clamped;
+        pendingWizBrightness = clamped;
+        if (!wizBrightnessTimer.running)
+            wizBrightnessTimer.start();
+    }
+
+    function commitWizRgbBrightness(val: int): void {
+        wizBrightnessTimer.stop();
+        wizBrightnessCommitTimer.stop();
+        const clamped = Math.max(10, Math.min(100, val));
+        wizRgbBrightness = clamped;
+        Quickshell.execDetached([`${root.scriptsDir}/wiz-rgb.py`, "brightness", String(clamped)]);
+    }
+
+    function stepWizRgbBrightness(delta: int): void {
+        setWizRgbBrightnessLive(wizRgbBrightness + delta);
+        wizBrightnessCommitTimer.restart();
+    }
+
+    function setWizRgbIntervalLive(val: int): void {
+        const clamped = Math.max(5, Math.min(60, val));
+        wizRgbInterval = clamped;
+        pendingWizInterval = clamped;
+        if (!wizIntervalTimer.running)
+            wizIntervalTimer.start();
+    }
+
+    function commitWizRgbInterval(val: int): void {
+        wizIntervalTimer.stop();
+        wizIntervalCommitTimer.stop();
+        const clamped = Math.max(5, Math.min(60, val));
+        wizRgbInterval = clamped;
+        Quickshell.execDetached([`${root.scriptsDir}/wiz-rgb.py`, "interval", String(clamped)]);
+    }
+
+    function stepWizRgbInterval(delta: int): void {
+        setWizRgbIntervalLive(wizRgbInterval + delta);
+        wizIntervalCommitTimer.restart();
+    }
+
+    function runWizRgbAction(args: var, toastTitle: string, toastBody: string): void {
+        if (wizActionProc.running)
+            return;
+        pendingWizToastTitle = toastTitle || "";
+        pendingWizToastBody = toastBody || "";
+        wizActionProc.command = [`${root.scriptsDir}/wiz-rgb.py`].concat(args);
+        wizActionProc.running = true;
+    }
+
+    Timer {
+        id: wizBrightnessCommitTimer
+        interval: 450
+        repeat: false
+        onTriggered: root.commitWizRgbBrightness(root.wizRgbBrightness)
+    }
+
+    Timer {
+        id: wizBrightnessTimer
+        interval: 120
+        repeat: false
+        onTriggered: {
+            if (root.pendingWizBrightness >= 0) {
+                const v = root.pendingWizBrightness;
+                root.pendingWizBrightness = -1;
+                Quickshell.execDetached([`${root.scriptsDir}/wiz-rgb.py`, "brightness-live", String(v)]);
+            }
+        }
+    }
+
+    Timer {
+        id: wizIntervalCommitTimer
+        interval: 450
+        repeat: false
+        onTriggered: root.commitWizRgbInterval(root.wizRgbInterval)
+    }
+
+    Timer {
+        id: wizIntervalTimer
+        interval: 120
+        repeat: false
+        onTriggered: {
+            if (root.pendingWizInterval >= 0) {
+                const v = root.pendingWizInterval;
+                root.pendingWizInterval = -1;
+                Quickshell.execDetached([`${root.scriptsDir}/wiz-rgb.py`, "interval-live", String(v)]);
+            }
+        }
+    }
+
+    Process {
+        id: wizStatusProc
+        command: [`${root.scriptsDir}/wiz-rgb.py`, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: root.applyWizRgbJson(text)
+        }
+    }
+
+    Process {
+        id: wizActionProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const data = root.applyWizRgbJson(text);
+                if (data && root.pendingWizToastTitle) {
+                    Toaster.toast(root.pendingWizToastTitle, root.pendingWizToastBody, "lightbulb");
+                }
+                root.pendingWizToastTitle = "";
+                root.pendingWizToastBody = "";
+            }
+        }
+    }
+
     function refreshKbRgbStatus(): void {
         if (kbStatusProc.running)
             return;
@@ -392,6 +542,7 @@ Singleton {
         Schemes.reload();
         refreshPcRgbStatus();
         refreshKbRgbStatus();
+        refreshWizRgbStatus();
         screenState.launcher = true;
     }
 
@@ -406,6 +557,7 @@ Singleton {
         Schemes.reload();
         refreshPcRgbStatus();
         refreshKbRgbStatus();
+        refreshWizRgbStatus();
         screenState.launcher = true;
     }
 
@@ -433,6 +585,8 @@ Singleton {
         if (id === "keyboard-rgb-effects") return "Keyboard Effects";
         if (id === "keyboard-rgb-effects-synced") return "Synced Effects";
         if (id === "keyboard-rgb-effects-rainbow") return "Rainbow Effects";
+        if (id === "wiz-rgb") return "WiZ Lights";
+        if (id === "wiz-rgb-bulbs") return "WiZ Rooms & Bulbs";
         const found = rootCategories.find(c => c.id === id);
         return found ? found.title : id;
     }
@@ -564,6 +718,21 @@ Singleton {
                     keywords: "keyboard gmmk pro via qmk rgb backlight lighting effect hue saturation sync"
                 });
             }
+            if (!isLaptopHost) {
+                const wizModeLabel = root.wizRgbMode === "drift" ? "Drift" : (root.wizRgbMode === "static" ? "Static" : "Off");
+                items.push({
+                    kind: "action",
+                    id: "open-wiz-rgb",
+                    category: "Appearance",
+                    title: "WiZ Lights (Room RGB)",
+                    subtitle: `${wizModeLabel}  •  ${root.wizRgbSelectedCount}/${root.wizRgbTotalCount} bulbs  •  ${root.wizRgbBrightness}%`,
+                    icon: "lightbulb",
+                    hasSubmenu: true,
+                    badge: wizModeLabel,
+                    badgeActive: root.wizRgbMode !== "off" && root.wizRgbSelectedCount > 0,
+                    keywords: "wiz light bulb bulbs lamp room rgb smart wifi drift static sync"
+                });
+            }
             if (isLaptopHost) {
                 items.push(
                     {
@@ -585,6 +754,120 @@ Singleton {
                         keywords: "gaps borders spacing layout"
                     }
                 );
+            }
+            return items;
+        }
+
+        if (catId === "wiz-rgb") {
+            return [
+                {
+                    kind: "action",
+                    id: "wiz-mode-static",
+                    category: "WiZ Lights",
+                    title: "Static Palette Sync",
+                    subtitle: "Random distinct color per bulb on wallpaper change (zero idle traffic)",
+                    icon: "palette",
+                    checked: root.wizRgbMode === "static",
+                    keywords: "static palette sync wallpaper wiz bulb"
+                },
+                {
+                    kind: "action",
+                    id: "wiz-mode-drift",
+                    category: "WiZ Lights",
+                    title: "Static + Slow Drift",
+                    subtitle: `Each bulb shifts independently to random palette colors every ${root.wizRgbInterval}s`,
+                    icon: "auto_awesome",
+                    checked: root.wizRgbMode === "drift",
+                    keywords: "drift slow ambient random shift wiz bulb"
+                },
+                {
+                    kind: "action",
+                    id: "wiz-mode-off",
+                    category: "WiZ Lights",
+                    title: "Manual (Sync Off)",
+                    subtitle: "Stop syncing and leave bulbs in their current state",
+                    icon: "do_not_disturb_on",
+                    checked: root.wizRgbMode === "off",
+                    keywords: "off manual stop disable wiz"
+                },
+                {
+                    kind: "action",
+                    id: "wiz-shuffle",
+                    category: "WiZ Lights",
+                    title: "Shuffle Colors Now",
+                    subtitle: "Re-roll random distinct colors across selected bulbs",
+                    icon: "shuffle",
+                    keywords: "shuffle random colors apply now wiz"
+                },
+                {
+                    kind: "slider",
+                    id: "wiz-brightness-slider",
+                    category: "WiZ Lights",
+                    title: "Brightness",
+                    icon: "brightness_6",
+                    keywords: "brightness dim level wiz bulb"
+                },
+                {
+                    kind: "slider",
+                    id: "wiz-interval-slider",
+                    category: "WiZ Lights",
+                    title: "Drift Interval",
+                    icon: "timer",
+                    keywords: "interval speed seconds slow drift wiz"
+                },
+                {
+                    kind: "action",
+                    id: "open-wiz-rgb-bulbs",
+                    category: "WiZ Lights",
+                    title: "Rooms & Bulbs",
+                    subtitle: `${root.wizRgbSelectedCount} of ${root.wizRgbTotalCount} bulbs selected across ${root.wizRgbRooms.length} room(s)`,
+                    icon: "meeting_room",
+                    hasSubmenu: true,
+                    keywords: "rooms bulbs select enable ip mac wifi rssi wiz"
+                }
+            ];
+        }
+
+        if (catId === "wiz-rgb-bulbs") {
+            const items = [
+                {
+                    kind: "action",
+                    id: "wiz-discover",
+                    category: "WiZ Rooms & Bulbs",
+                    title: "Scan Network for Bulbs",
+                    subtitle: "Re-discover WiZ bulbs & refresh IP / Wi-Fi signal strength",
+                    icon: "wifi_find",
+                    keywords: "scan discover refresh ip mac wiz"
+                }
+            ];
+            for (const rm of root.wizRgbRooms) {
+                const allOn = rm.total > 0 && rm.enabled === rm.total;
+                items.push({
+                    kind: "action",
+                    id: `wiz-toggle-room:${rm.roomId}`,
+                    category: "WiZ Rooms & Bulbs",
+                    title: `Room ${rm.roomId}`,
+                    subtitle: `${rm.enabled}/${rm.total} bulbs selected  •  Click to toggle entire room`,
+                    icon: "meeting_room",
+                    checked: allOn,
+                    badge: `${rm.enabled}/${rm.total}`,
+                    badgeActive: rm.enabled > 0,
+                    keywords: `room ${rm.roomId} toggle all bulbs`
+                });
+            }
+            for (const b of root.wizRgbBulbs) {
+                const rssi = b.rssi || 0;
+                const sigLabel = rssi !== 0 ? (rssi <= -70 ? `Weak ${rssi} dBm` : `${rssi} dBm`) : "Unknown signal";
+                items.push({
+                    kind: "action",
+                    id: `wiz-toggle-bulb:${b.mac}`,
+                    category: "WiZ Rooms & Bulbs",
+                    title: `${b.ip}  (Room ${b.roomId})`,
+                    subtitle: `${b.module || "WiZ Bulb"}  •  ${sigLabel}  •  MAC ${b.mac}`,
+                    icon: "lightbulb",
+                    checked: !!b.enabled,
+                    keywords: `${b.ip} ${b.mac} ${b.roomId} ${b.module} bulb`
+                });
             }
             return items;
         }
@@ -1301,6 +1584,29 @@ Singleton {
             refreshKbRgbStatus();
             pushView("keyboard-rgb", search);
             break;
+        case "open-wiz-rgb":
+            refreshWizRgbStatus();
+            pushView("wiz-rgb", search);
+            break;
+        case "open-wiz-rgb-bulbs":
+            refreshWizRgbStatus();
+            pushView("wiz-rgb-bulbs", search);
+            break;
+        case "wiz-mode-static":
+            runWizRgbAction(["mode", "static"], "WiZ Lights: Static Sync", "Bulbs sync distinct random palette colors on wallpaper change");
+            break;
+        case "wiz-mode-drift":
+            runWizRgbAction(["mode", "drift"], "WiZ Lights: Static + Slow Drift", `Bulbs shift independently every ${root.wizRgbInterval}s`);
+            break;
+        case "wiz-mode-off":
+            runWizRgbAction(["mode", "off"], "WiZ Lights: Manual", "Stopped automatic syncing for WiZ bulbs");
+            break;
+        case "wiz-shuffle":
+            runWizRgbAction(["shuffle"], "WiZ Lights shuffled", "Assigned fresh random palette colors");
+            break;
+        case "wiz-discover":
+            runWizRgbAction(["discover"], "WiZ Scan Complete", "Updated bulb IPs and Wi-Fi signal strength");
+            break;
         case "open-keyboard-rgb-effects":
             pushView("keyboard-rgb-effects", search);
             break;
@@ -1486,6 +1792,10 @@ Singleton {
                 runKbRgbAction(["brightness", item.id.slice(14)], "", "");
             } else if (item.id && item.id.startsWith("kb-speed:")) {
                 runKbRgbAction(["speed", item.id.slice(9)], "", "");
+            } else if (item.id && item.id.startsWith("wiz-toggle-room:")) {
+                runWizRgbAction(["toggle-room", item.id.slice(16)], "", "");
+            } else if (item.id && item.id.startsWith("wiz-toggle-bulb:")) {
+                runWizRgbAction(["toggle-bulb", item.id.slice(16)], "", "");
             }
             break;
         }

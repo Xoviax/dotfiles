@@ -110,6 +110,54 @@ Item {
                 }
             }
 
+            RowLayout {
+                visible: root.isSlider && (root.modelData?.id === "wiz-brightness-slider" || root.modelData?.id === "wiz-interval-slider")
+                Layout.fillWidth: true
+                spacing: Tokens.spacing.medium
+
+                readonly property bool isInterval: root.modelData?.id === "wiz-interval-slider"
+                readonly property real minVal: isInterval ? 5 : 10
+                readonly property real maxVal: isInterval ? 60 : 100
+                readonly property int curVal: isInterval ? CommandHub.wizRgbInterval : CommandHub.wizRgbBrightness
+
+                StyledText {
+                    Layout.minimumWidth: 96
+                    text: root.modelData?.title ?? ""
+                    font: Tokens.font.body.medium
+                }
+
+                StyledSlider {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Tokens.spacing.small
+                    Layout.rightMargin: Tokens.spacing.small
+                    implicitHeight: 14
+                    value: (parent.curVal - parent.minVal) / (parent.maxVal - parent.minVal)
+                    onInteraction: v => {
+                        const iv = Math.round(parent.minVal + v * (parent.maxVal - parent.minVal));
+                        if (parent.isInterval)
+                            CommandHub.setWizRgbIntervalLive(iv);
+                        else
+                            CommandHub.setWizRgbBrightnessLive(iv);
+                    }
+                    onDraggingChanged: {
+                        if (!dragging) {
+                            if (parent.isInterval)
+                                CommandHub.commitWizRgbInterval(CommandHub.wizRgbInterval);
+                            else
+                                CommandHub.commitWizRgbBrightness(CommandHub.wizRgbBrightness);
+                        }
+                    }
+                }
+
+                StyledText {
+                    Layout.minimumWidth: 44
+                    horizontalAlignment: Text.AlignRight
+                    text: parent.isInterval ? `${parent.curVal}s` : `${parent.curVal}%`
+                    color: Colours.palette.m3primary
+                    font: Tokens.font.label.large
+                }
+            }
+
             StyledText {
                 Layout.fillWidth: true
                 visible: !root.isSlider
