@@ -162,7 +162,7 @@ Item {
                             id: capLabel
                             anchors.centerIn: parent
                             text: Antigravity.dailyEnabled
-                                  ? (Antigravity.dailyExceeded ? "Daily Cap: Hit" : "Daily Cap: 14.29%")
+                                  ? (Antigravity.dailyExceeded ? "Daily Cap: Hit" : `Daily Cap: ${(Antigravity.dailyBudgetWeekly * 100).toFixed(1)}%`)
                                   : "Daily Cap: Off"
                             font: Tokens.font.label.small
                             color: Antigravity.dailyEnabled

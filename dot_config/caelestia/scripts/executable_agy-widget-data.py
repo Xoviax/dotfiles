@@ -60,8 +60,21 @@ def default_daily_budget() -> dict[str, Any]:
         "date": "",
         "startRemaining": -1.0,
         "weeklyResetTime": "",
+        "daysLeft": 7,
         "dailyFraction": DAILY_WEEKLY_FRACTION,
     }
+
+
+def compute_days_left(reset_iso: str, today: dt.date) -> int:
+    """Calendar days left until weekly reset (inclusive of today), clamped to 1..7."""
+    if not reset_iso:
+        return 7
+    try:
+        parsed = dt.datetime.fromisoformat(reset_iso.replace("Z", "+00:00"))
+        reset_local = parsed.astimezone().date()
+        return max(1, min(7, (reset_local - today).days + 1))
+    except Exception:
+        return 7
 
 
 def load_daily_budget() -> dict[str, Any]:
@@ -75,13 +88,23 @@ def load_daily_budget() -> dict[str, Any]:
         except Exception:
             base["startRemaining"] = -1.0
         base["weeklyResetTime"] = str(raw.get("weeklyResetTime", "") or "")
+        try:
+            base["daysLeft"] = max(1, min(7, int(raw.get("daysLeft", 7))))
+        except Exception:
+            base["daysLeft"] = 7
+        try:
+            df = float(raw.get("dailyFraction", DAILY_WEEKLY_FRACTION))
+            base["dailyFraction"] = df if 0.0 < df <= 1.0 else DAILY_WEEKLY_FRACTION
+        except Exception:
+            base["dailyFraction"] = DAILY_WEEKLY_FRACTION
     return base
 
 
 def compute_daily_status(state: dict[str, Any], save_baseline: bool = True) -> dict[str, Any]:
-    """Track daily consumption against 1/7 (14.29%) of Gemini's Weekly Limit."""
+    """Track daily consumption against a dynamic rolling budget (startRemaining / daysLeft)."""
     budget = load_daily_budget()
-    today_str = dt.date.today().isoformat()
+    today = dt.date.today()
+    today_str = today.isoformat()
     weekly = (state.get("gemini") or {}).get("weekly") or {}
     try:
         cur_rem = float(weekly.get("remaining", -1.0))
@@ -97,7 +120,8 @@ def compute_daily_status(state: dict[str, Any], save_baseline: bool = True) -> d
         return {
             "enabled": budget["enabled"],
             "date": today_str,
-            "budgetFraction": DAILY_WEEKLY_FRACTION,
+            "daysLeft": budget["daysLeft"],
+            "budgetFraction": budget["dailyFraction"],
             "startRemaining": budget["startRemaining"],
             "usedFraction": 0.0,
             "remainingFraction": -1.0,
@@ -108,29 +132,40 @@ def compute_daily_status(state: dict[str, Any], save_baseline: bool = True) -> d
 
     # Reset baseline at local midnight OR if the weekly quota itself refreshed upward
     start_rem = budget["startRemaining"]
+    days_left = budget["daysLeft"]
+    daily_budget = budget["dailyFraction"]
     need_reset = (
         budget["date"] != today_str
         or start_rem < 0.0
         or (cur_rem - start_rem) > 0.05
         or (budget["weeklyResetTime"] and cur_reset and budget["weeklyResetTime"] != cur_reset and cur_rem > start_rem)
     )
-    if need_reset:
-        budget["date"] = today_str
-        budget["startRemaining"] = cur_rem
-        budget["weeklyResetTime"] = cur_reset
-        start_rem = cur_rem
+    # Upgrade older static budget files cleanly on first run after update
+    migrated_missing_days = "daysLeft" not in (load_json(DAILY_BUDGET_FILE, {}) or {})
+    if need_reset or migrated_missing_days:
+        if need_reset:
+            budget["date"] = today_str
+            budget["startRemaining"] = cur_rem
+            budget["weeklyResetTime"] = cur_reset
+            start_rem = cur_rem
+        days_left = compute_days_left(cur_reset or budget["weeklyResetTime"], today)
+        daily_budget = max(0.0, min(1.0, start_rem / days_left)) if start_rem > 0 else 0.0
+        budget["daysLeft"] = days_left
+        budget["dailyFraction"] = daily_budget
         if save_baseline:
             atomic_write_json(DAILY_BUDGET_FILE, budget)
 
+    eff_budget = daily_budget if daily_budget > 1e-9 else DAILY_WEEKLY_FRACTION
     used_weekly = max(0.0, start_rem - cur_rem)
-    remaining_weekly = min(cur_rem, max(0.0, DAILY_WEEKLY_FRACTION - used_weekly))
-    remaining_norm = max(0.0, min(1.0, remaining_weekly / DAILY_WEEKLY_FRACTION))
-    exceeded = used_weekly >= DAILY_WEEKLY_FRACTION - 1e-6 or cur_rem <= 1e-6
+    remaining_weekly = min(cur_rem, max(0.0, daily_budget - used_weekly))
+    remaining_norm = max(0.0, min(1.0, remaining_weekly / eff_budget))
+    exceeded = used_weekly >= daily_budget - 1e-6 or cur_rem <= 1e-6
 
     return {
         "enabled": budget["enabled"],
         "date": today_str,
-        "budgetFraction": DAILY_WEEKLY_FRACTION,
+        "daysLeft": days_left,
+        "budgetFraction": daily_budget,
         "startRemaining": start_rem,
         "usedFraction": used_weekly,
         "remainingFraction": remaining_norm,

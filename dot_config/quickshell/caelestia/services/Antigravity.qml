@@ -30,8 +30,9 @@ Singleton {
     property real thirdPartyWeekly: -1
     property string thirdPartyWeeklyReset: ""
 
-    // Daily vibe-coding budget (1/7 = 14.29% of Weekly Limit per day)
+    // Dynamic rolling daily budget (startRemaining / calendar days until weekly reset)
     property bool dailyEnabled: true
+    property int dailyDaysLeft: 7
     property real dailyRemaining: -1
     property real dailyUsedWeekly: 0
     property real dailyRemainingWeekly: -1
@@ -97,6 +98,7 @@ Singleton {
             }
             if (d.daily) {
                 root.dailyEnabled = d.daily.enabled !== undefined ? Boolean(d.daily.enabled) : true;
+                root.dailyDaysLeft = Number(d.daily.daysLeft ?? 7);
                 root.dailyRemaining = Number(d.daily.remainingFraction ?? -1);
                 root.dailyUsedWeekly = Number(d.daily.usedFraction ?? 0);
                 root.dailyRemainingWeekly = Number(d.daily.remainingWeeklyFraction ?? -1);
