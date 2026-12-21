@@ -14,7 +14,9 @@ system/**
 .config/caelestia/scripts/hyte_y70_display.sh
 .config/caelestia/scripts/kitty-wake-restore.sh
 .config/caelestia/scripts/openlinkhub-rgb.py
+.config/caelestia/scripts/wiz-rgb.py
 .config/caelestia/themes
+.config/environment.d/60-nvidia-aquamarine.conf
 .config/gtk-4.0/assets/**
 .config/gtk-4.0/gtk-catppuccin.css
 .config/gtk-4.0/gtk.css

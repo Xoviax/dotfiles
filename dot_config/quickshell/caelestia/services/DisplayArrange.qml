@@ -364,7 +364,9 @@ Singleton {
                 const scale = m.scale || 1;
                 const transform = monitorDraftTransform(m);
                 const vrr = m.vrr ? 1 : 0;
-                return `hl.monitor({ output = "${m.name}", disabled = false, mode = "${mode}", position = "${nx}x${ny}", scale = ${scale}, transform = ${transform}, vrr = ${vrr} })`;
+                const isDesktop = !(monitors || []).some(x => x.name && x.name.startsWith("eDP"));
+                const extra = (isDesktop && (m.name === "DP-3" || m.name === "HDMI-A-1")) ? ', bitdepth = 8, cm = "srgb"' : "";
+                return `hl.monitor({ output = "${m.name}", disabled = false, mode = "${mode}", position = "${nx}x${ny}", scale = ${scale}, transform = ${transform}, vrr = ${vrr}${extra} })`;
             }
 
             function applyAndClose(): void {
@@ -592,8 +594,8 @@ Singleton {
                                 x: Math.round(win.arrangeOriginX + (pos.x - win.arrangeBoundsMinX) * win.arrangeScale) + 1
                                 y: Math.round(win.arrangeOriginY + (pos.y - win.arrangeBoundsMinY) * win.arrangeScale) + 1
                                 z: isDragging ? 20 : (isSelected ? 10 : 1)
-                                width: Math.max(40, Math.round(win.logicalWidth(modelData) * win.arrangeScale) - 2)
-                                height: Math.max(40, Math.round(win.logicalHeight(modelData) * win.arrangeScale) - 2)
+                                width: Math.max(16, Math.round(win.logicalWidth(modelData) * win.arrangeScale) - 2)
+                                height: Math.max(16, Math.round(win.logicalHeight(modelData) * win.arrangeScale) - 2)
 
                                 radius: Tokens.rounding.medium
                                 color: isDragging ? Colours.palette.m3primary : (isSelected ? Colours.palette.m3primaryContainer : Colours.tPalette.m3surfaceContainerHighest)

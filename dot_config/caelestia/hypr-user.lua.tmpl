@@ -11,10 +11,17 @@ hl.env("GDK_SCALE", "1")
 -- Keep KDE Qt platform theme instead of qtengine so Plasma stays Catppuccin Mocha
 hl.env("QT_QPA_PLATFORMTHEME", "kde")
 
--- Prevent nvidia-drm CRTC atomic commit failure / cropped scanout on HDR-capable DP-3
+-- Prevent Hyprland 0.57.2 CImageDescription/initFB bad_any_cast crashes on hotplug
+-- and nvidia-drm CRTC atomic commit failure / cropped scanout on HDR-capable outputs.
+-- Note: cm_enabled = false requires a Hyprland restart (logout/login or reboot) to take effect.
+-- Disable hardware cursors so the cursor never disappears when idle under AQ_NO_ATOMIC=1.
 hl.config({
     render = {
+        cm_enabled  = false,
         cm_auto_hdr = 0,
+    },
+    cursor = {
+        no_hardware_cursors = 1,
     },
 })
 
@@ -273,6 +280,8 @@ hl.on("hyprland.start", function()
 {{- if .isDesktop }}
     -- Restore custom Caelestia living PC RGB sync via OpenLinkHub if enabled
     hl.exec_cmd("sleep 2 && ~/.config/caelestia/scripts/openlinkhub-rgb.py autostart")
+    -- Restore gentle WiZ smart bulb palette sync if enabled
+    hl.exec_cmd("sleep 3 && ~/.config/caelestia/scripts/wiz-rgb.py autostart")
     -- Re-upload Kitty ANSI palette after NVIDIA suspend/resume so tclock digits never turn black
     hl.exec_cmd("~/.config/caelestia/scripts/kitty-wake-restore.sh watch")
     -- Ensure swaync doesn't steal org.freedesktop.Notifications via D-Bus race on boot

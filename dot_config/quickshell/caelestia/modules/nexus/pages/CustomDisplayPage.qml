@@ -17,6 +17,7 @@ PageBase {
 
     property var monitors: []
     property string selectedName: ""
+    property string primaryName: ""
     property bool modesExpanded: false
     property bool autoSaved: false
     property list<string> deferredLuaCalls: []
@@ -173,9 +174,17 @@ PageBase {
     }
 
     function refreshMonitors(): void {
-        if (monitorQuery.running)
+        if (!monitorQuery.running)
+            monitorQuery.running = true;
+        if (!statusQuery.running)
+            statusQuery.running = true;
+    }
+
+    function setPrimaryMonitor(name: string): void {
+        if (!name || setPrimaryProc.running)
             return;
-        monitorQuery.running = true;
+        setPrimaryProc.command = [profileScript, "set-primary", name];
+        setPrimaryProc.running = true;
     }
 
     function formatMonitorLua(spec: var): string {
@@ -195,6 +204,10 @@ PageBase {
                 parts.push(`mirror = "${spec.mirror}"`);
             if (spec.vrr !== undefined)
                 parts.push(`vrr = ${spec.vrr ? 1 : 0}`);
+            if (!root.hasBuiltIn && (spec.output === "DP-3" || spec.output === "HDMI-A-1")) {
+                parts.push("bitdepth = 8");
+                parts.push('cm = "srgb"');
+            }
         }
         return `hl.monitor({ ${parts.join(", ")} })`;
     }
@@ -228,7 +241,8 @@ PageBase {
             ? `${m.width}x${m.height}@${(m.refreshRate || 60).toFixed(2)}`
             : "preferred";
         const mode = o.mode !== undefined ? o.mode : defaultMode;
-        const position = o.position !== undefined ? o.position : `${m.x}x${m.y}`;
+        const stalePos = !!m.disabled && (m.x < 0 || m.y < 0 || m.width === 0 || m.height === 0);
+        const position = o.position !== undefined ? o.position : (stalePos ? "auto" : `${m.x}x${m.y}`);
         const scale = o.scale !== undefined ? o.scale : (m.scale || 1);
         const transform = o.transform !== undefined ? o.transform : (m.transform || 0);
         const mirror = o.mirror !== undefined ? o.mirror : (m.mirrorOf || "none");
@@ -329,6 +343,24 @@ PageBase {
                         mirror: "none"
                     })));
                 }
+            }
+        } else if (spec.disabled) {
+            // Compact remaining enabled non-mirrored monitors left-to-right to close any gap
+            const remaining = enabledMonitors
+                .filter(o => o.name !== m.name && !(o.mirrorOf && o.mirrorOf !== "none"))
+                .sort((a, b) => (a.x - b.x) || (a.y - b.y));
+            let curX = 0;
+            for (const o of remaining) {
+                const targetX = curX;
+                const targetY = Math.round(o.y);
+                if (Math.round(o.x) !== targetX) {
+                    calls.push(formatMonitorLua(buildSpecForMonitor(o, {
+                        disabled: false,
+                        position: `${targetX}x${targetY}`,
+                        mirror: "none"
+                    })));
+                }
+                curX += Math.round(logicalWidth(o));
             }
         }
 
@@ -543,6 +575,29 @@ PageBase {
             }
         }
 
+        Process {
+            id: statusQuery
+            command: [root.profileScript, "status"]
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    try {
+                        const st = JSON.parse(text);
+                        if (st && typeof st.primaryName === "string")
+                            root.primaryName = st.primaryName;
+                    } catch (e) {}
+                }
+            }
+        }
+
+        Process {
+            id: setPrimaryProc
+            onExited: code => {
+                if (code === 0)
+                    root.autoSaved = true;
+                refreshTimer.restart();
+            }
+        }
+
         Timer {
             id: deferredApplyTimer
             interval: 300
@@ -560,6 +615,9 @@ PageBase {
             id: autoSaveTimer
             interval: 450
             onTriggered: {
+                // Never overwrite saved layout with a ghost 0x0 enabled output
+                if (root.enabledMonitors.some(m => (m.width || 0) === 0 || (m.height || 0) === 0))
+                    return;
                 saveProc.command = [root.profileScript, "save"];
                 saveProc.running = true;
             }
@@ -664,6 +722,7 @@ PageBase {
 
                     required property var modelData
                     readonly property bool isSelected: root.selectedMonitor?.name === modelData.name
+                    readonly property bool isPrimary: root.primaryName.length > 0 && root.primaryName === modelData.name
                     readonly property bool isMirrored: !!(modelData.mirrorOf && modelData.mirrorOf !== "none")
                     readonly property real rawW: Math.round(root.logicalWidth(modelData) * previewCard.activeScale) - 3
                     readonly property real rawH: Math.round(root.logicalHeight(modelData) * previewCard.activeScale) - 3
@@ -671,13 +730,24 @@ PageBase {
                     x: Math.round(previewCard.originX + (modelData.x - previewCard.bounds.minX) * previewCard.activeScale) + 1
                     y: Math.round(previewCard.originY + (modelData.y - previewCard.bounds.minY) * previewCard.activeScale) + 1
                     z: isSelected ? 5 : 1
-                    width: Math.max(root.enabledMonitors.length > 2 ? 48 : 96, rawW)
-                    height: Math.max(48, rawH)
+                    width: Math.max(12, rawW)
+                    height: Math.max(12, rawH)
 
                     radius: Tokens.rounding.medium
                     color: isSelected ? Colours.palette.m3primaryContainer : Colours.tPalette.m3surfaceContainerHighest
                     border.width: isSelected ? 2 : 1
-                    border.color: isSelected ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
+                    border.color: isSelected ? Colours.palette.m3primary : (isPrimary ? Colours.palette.m3tertiary : Colours.palette.m3outlineVariant)
+
+                    MaterialIcon {
+                        visible: monBox.isPrimary && monBox.width >= 28 && monBox.height >= 28
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 4
+                        text: "star"
+                        fill: 1
+                        color: monBox.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3primary
+                        fontStyle: Tokens.font.icon.small
+                    }
 
                     StateLayer {
                         radius: parent.radius
@@ -694,6 +764,7 @@ PageBase {
                         spacing: 2
 
                         StyledText {
+                            visible: monBox.width >= 34
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
@@ -704,7 +775,7 @@ PageBase {
                         }
 
                         StyledText {
-                            visible: monBox.width >= 74
+                            visible: monBox.width >= 74 && monBox.height >= 52
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
@@ -745,8 +816,8 @@ PageBase {
                         readonly property bool isSel: root.selectedMonitor?.name === modelData.name
 
                         Layout.fillWidth: true
-                        icon: modelData.disabled ? "visibility_off" : (modelData.name.startsWith("eDP") ? "laptop" : "monitor")
-                        text: `${modelData.name}${modelData.disabled ? " (Off)" : ""}`
+                        icon: modelData.disabled ? "visibility_off" : (modelData.name === root.primaryName ? "star" : (modelData.name.startsWith("eDP") ? "laptop" : "monitor"))
+                        text: `${modelData.name}${modelData.disabled ? " (Off)" : (modelData.name === root.primaryName ? " ★" : "")}`
                         inactiveColour: isSel ? Colours.palette.m3primary : Colours.tPalette.m3surfaceContainerHigh
                         inactiveOnColour: isSel ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
                         verticalPadding: Tokens.padding.small
@@ -868,10 +939,27 @@ PageBase {
             text: Tr.tr("Enabled")
             subtext: root.selectedMonitor ? (root.selectedMonitor.disabled
                 ? `${root.selectedMonitor.name} · Disabled`
-                : `${root.selectedMonitor.width}×${root.selectedMonitor.height} @ ${Math.round(root.selectedMonitor.refreshRate)} Hz · Position ${root.selectedMonitor.x}, ${root.selectedMonitor.y}`) : ""
+                : (((root.selectedMonitor.width || 0) === 0 || (root.selectedMonitor.height || 0) === 0)
+                    ? `${root.selectedMonitor.name} · Ghost 0×0 mode — toggle off & on to recover`
+                    : `${root.selectedMonitor.width}×${root.selectedMonitor.height} @ ${Math.round(root.selectedMonitor.refreshRate)} Hz · Position ${root.selectedMonitor.x}, ${root.selectedMonitor.y}`)) : ""
             checked: !(root.selectedMonitor?.disabled ?? false)
             disabled: !root.selectedMonitor || (!root.selectedMonitor.disabled && root.enabledMonitors.length <= 1)
             onToggled: root.updateSelected({ disabled: !checked })
+        }
+
+        RowButton {
+            visible: !!root.selectedMonitor && root.monitors.length > 1
+            readonly property bool isPrimary: !!(root.selectedMonitor && root.primaryName === root.selectedMonitor.name)
+            disabled: (root.selectedMonitor?.disabled ?? true) || isPrimary
+            icon: isPrimary ? "star" : "star_outline"
+            text: isPrimary ? Tr.tr("Primary display") : Tr.tr("Set as primary display")
+            subtext: isPrimary
+                ? Tr.tr("Remembered for this layout · Bar, games & settings")
+                : ((root.selectedMonitor?.disabled ?? true)
+                    ? Tr.tr("Enable this display to set it as primary")
+                    : Tr.tr("Remember as primary for this layout"))
+            trailingIcon: isPrimary ? "check" : "chevron_right"
+            onClicked: root.setPrimaryMonitor(root.selectedMonitor.name)
         }
 
         // Brightness row

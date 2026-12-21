@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Caelestia.Config
 import qs.components
 import qs.utils
@@ -15,8 +16,20 @@ Item {
     required property BarPopouts.Wrapper popouts
     required property bool fullscreen
 
-    readonly property bool hasNonExcludedScreen: Quickshell.screens.some(s => !Strings.testRegexList(Config.bar.excludedScreens, s.name))
-    readonly property bool disabled: hasNonExcludedScreen && Strings.testRegexList(Config.bar.excludedScreens, screen.name)
+    readonly property string primaryDisplay: primaryFile.text().trim()
+    readonly property bool hasPrimaryScreen: primaryDisplay.length > 0 && Quickshell.screens.some(s => s?.name === primaryDisplay)
+    readonly property bool hasNonExcludedScreen: Quickshell.screens.some(s => s && !Strings.testRegexList(Config.bar.excludedScreens, s.name))
+    readonly property bool disabled: hasPrimaryScreen
+        ? (screen?.name !== primaryDisplay)
+        : (hasNonExcludedScreen && Strings.testRegexList(Config.bar.excludedScreens, screen?.name ?? ""))
+
+    FileView {
+        id: primaryFile
+
+        path: `${Quickshell.env("HOME")}/.local/state/caelestia/primary-display`
+        watchChanges: true
+        onFileChanged: reload()
+    }
 
     readonly property int clampedWidth: Math.max(Config.border.minThickness, implicitWidth)
     readonly property int padding: Math.max(Tokens.padding.small, Config.border.thickness)
