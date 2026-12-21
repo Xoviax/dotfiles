@@ -173,7 +173,19 @@ ShellRoot {
 
     Variants {
 {{- if .isDesktop }}
-        model: Quickshell.screens.filter(s => s.name === "DP-2" || s.name === "HDMI-A-1" || s.name === "DP-1")
+        // Skip HDMI-A-1 when it is the sole active display (Solo TV mode, bar is shown) or is a TV
+        model: Quickshell.screens.filter(s => {
+            if (s.name === "DP-2" || s.name === "DP-1")
+                return true;
+            if (s.name === "HDMI-A-1") {
+                if (Quickshell.screens.length <= 1)
+                    return false;
+                if (String(s.model || "").toLowerCase().includes("tv"))
+                    return false;
+                return true;
+            }
+            return false;
+        })
 {{- else if .isLaptop }}
         // Show workspace notch only on external displays (never on built-in eDP-1)
         model: Quickshell.screens.filter(s => !s.name.startsWith("eDP"))

@@ -25,6 +25,7 @@ system/**
 .config/gtk-3.0/**
 .config/kwalletrc
 .config/weathr/**
+.config/wireplumber/wireplumber.conf.d/51-nvidia-hdmi-auto.conf
 .local/bin/hyte_y70_kde.sh
 .local/bin/weathr-widget
 .local/share/sddm-themes/caelestia-locklike/install-system.sh

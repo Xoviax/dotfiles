@@ -190,6 +190,11 @@ def format_lua_monitor(output: str, spec: dict, id_to_name: dict[str, str]) -> s
             parts.append(f'mirror = "{id_to_name[mirror_id]}"')
         vrr = 1 if spec.get("vrr") else 0
         parts.append(f"vrr = {vrr}")
+        # Keep HDR-capable desktop outputs pinned to 8-bit sRGB to avoid Hyprland 0.57.2
+        # CImageDescription/initFB crashes and nvidia-drm atomic EINVAL crop on hotplug.
+        if output in ("DP-3", "HDMI-A-1"):
+            parts.append("bitdepth = 8")
+            parts.append('cm = "srgb"')
     return f'hl.monitor({{ {", ".join(parts)} }})'
 
 
@@ -572,36 +577,110 @@ def logical_size(spec: dict) -> tuple[int, int]:
     return max(1, round(w / scale)), max(1, round(h / scale))
 
 
-def sanitize_non_mirror_overlaps(saved_list: list[dict]) -> list[dict]:
-    """If any enabled non-mirrored monitors in a profile overlap, reflow them side-by-side cleanly."""
-    active = [s for s in saved_list if not s.get("disabled", False) and not s.get("mirror_id")]
-    overlaps = False
-    for i in range(len(active)):
-        ax, ay = int(active[i].get("x", 0)), int(active[i].get("y", 0))
-        aw, ah = logical_size(active[i])
-        for j in range(i + 1, len(active)):
-            bx, by = int(active[j].get("x", 0)), int(active[j].get("y", 0))
-            bw, bh = logical_size(active[j])
-            if ax < bx + bw - 1 and ax + aw > bx + 1 and ay < by + bh - 1 and ay + ah > by + 1:
-                overlaps = True
+def sync_hdmi_tv_audio() -> None:
+    """When an HDMI TV (e.g. 'Beyond TV') is connected on the NVIDIA audio card,
+    automatically switch that card's active profile to the TV's HDMI port so it
+    shows up immediately in Caelestia's audio panel."""
+    try:
+        out = subprocess.check_output(["pactl", "list", "cards"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+    except Exception:
+        return
+
+    card_name = ""
+    active_profile = ""
+    in_nvidia = False
+    in_ports = False
+    cur_port_available = False
+    cur_port_product = ""
+    cur_port_profiles: list[str] = []
+    tv_profile = ""
+
+    def flush_port() -> None:
+        nonlocal tv_profile
+        if cur_port_available and cur_port_product and "tv" in cur_port_product.lower():
+            stereo = [p for p in cur_port_profiles if p.startswith("output:hdmi-stereo")]
+            if stereo and not tv_profile:
+                tv_profile = stereo[0]
+
+    for raw in out.splitlines():
+        line = raw.rstrip()
+        if line.startswith("Card #"):
+            if in_nvidia:
+                flush_port()
                 break
-        if overlaps:
+            in_nvidia = False
+            in_ports = False
+            card_name = ""
+            active_profile = ""
+        elif line.startswith("\tName: "):
+            name = line.split(": ", 1)[1].strip()
+            if name.startswith("alsa_card.pci-") and ("01_00" in name or "hdmi" in name.lower()):
+                in_nvidia = True
+                card_name = name
+        elif in_nvidia:
+            if line.startswith("\tActive Profile: "):
+                active_profile = line.split(": ", 1)[1].strip()
+            elif line.startswith("\tPorts:"):
+                in_ports = True
+            elif in_ports and line.startswith("\t\t") and not line.startswith("\t\t\t"):
+                flush_port()
+                cur_port_available = (", available)" in line) or (", availability unknown)" in line)
+                cur_port_product = ""
+                cur_port_profiles = []
+            elif in_ports and "device.product.name = " in line:
+                cur_port_product = line.split("=", 1)[1].strip().strip('"')
+            elif in_ports and "Part of profile(s): " in line:
+                profs = line.split(": ", 1)[1].strip()
+                cur_port_profiles = [p.strip() for p in profs.split(",") if p.strip()]
+
+    if in_nvidia:
+        flush_port()
+
+    if card_name and tv_profile and tv_profile != active_profile:
+        subprocess.run(
+            ["pactl", "set-card-profile", card_name, tv_profile],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+
+
+def sanitize_non_mirror_overlaps(saved_list: list[dict]) -> list[dict]:
+    """If enabled non-mirrored monitors overlap or leave a horizontal gap (e.g. after unplug),
+    reflow them cleanly side-by-side starting at x=0."""
+    active = [s for s in saved_list if not s.get("disabled", False) and not s.get("mirror_id")]
+    if not active:
+        return saved_list
+
+    ordered = sorted(active, key=lambda s: (int(s.get("x", 0)), int(s.get("y", 0)), str(s.get("name", ""))))
+    needs_reflow = int(ordered[0].get("x", 0)) != 0
+
+    for i in range(len(ordered) - 1):
+        ax = int(ordered[i].get("x", 0))
+        aw, _ = logical_size(ordered[i])
+        bx = int(ordered[i + 1].get("x", 0))
+        if abs(bx - (ax + aw)) > 1:
+            needs_reflow = True
             break
 
-    if not overlaps:
+    if not needs_reflow:
         return saved_list
 
     cursor_x = 0
-    reflowed: list[dict] = []
+    reflowed_by_id: dict[str, int] = {}
+    for s in ordered:
+        w, _ = logical_size(s)
+        reflowed_by_id[str(s.get("id") or s.get("name"))] = cursor_x
+        cursor_x += w
+
+    out: list[dict] = []
     for s in saved_list:
         copy = dict(s)
-        if not copy.get("disabled", False) and not copy.get("mirror_id"):
-            w, _ = logical_size(copy)
-            copy["x"] = cursor_x
-            copy["y"] = 0
-            cursor_x += w
-        reflowed.append(copy)
-    return reflowed
+        key = str(copy.get("id") or copy.get("name"))
+        if key in reflowed_by_id:
+            copy["x"] = reflowed_by_id[key]
+        out.append(copy)
+    return out
 
 
 def cmd_apply(silent: bool = False) -> int:
@@ -618,6 +697,7 @@ def cmd_apply(silent: bool = False) -> int:
     if not profile or not isinstance(profile.get("monitors"), list):
         ensure_at_least_one_enabled(monitors, silent=silent)
         sync_laptop_workspaces()
+        sync_hdmi_tv_audio()
         return 0
 
     saved_list = sanitize_non_mirror_overlaps(profile["monitors"])
@@ -631,6 +711,7 @@ def cmd_apply(silent: bool = False) -> int:
     if state_matches_profile(monitors, saved_list, id_map):
         sync_laptop_workspaces(monitors)
         sync_sddm_kwin_layout(monitors)
+        sync_hdmi_tv_audio()
         return 0
 
     # Enable target monitors FIRST, disable others SECOND (never drop to 0 active outputs mid-switch)
@@ -673,6 +754,7 @@ def cmd_apply(silent: bool = False) -> int:
         fresh = hyprctl_json("monitors", "all")
         sync_laptop_workspaces(fresh)
         sync_sddm_kwin_layout(fresh)
+        sync_hdmi_tv_audio()
     if ok and not silent:
         active_names = [id_to_name[s["id"]] for s in enabled_in_profile]
         toast("Display profile restored", f"Active: {', '.join(active_names)}", "monitor")
